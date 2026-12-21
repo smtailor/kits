@@ -193,6 +193,7 @@ kit.defineMetric('prosby', {
   value: () => ExtensionRequest.countDocuments({ status: 'pending' }),
   link: { resource: 'extension-requests', filter: { status: 'pending' } },
   attention: true, // wyróżniony kafelek, gdy liczba > 0
+  ttl: 60,         // liczona najwyżej raz na 60 sekund (domyślnie); 0 = przy każdym wejściu
 });
 ```
 
