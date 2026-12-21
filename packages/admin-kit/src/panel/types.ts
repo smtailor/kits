@@ -1,0 +1,174 @@
+export type Level = 'view' | 'edit' | 'owner';
+
+export interface Actor {
+  id: string;
+  name: string;
+  email?: string;
+  level: Level;
+  via: 'local' | 'smtailor' | 'system';
+  mustChangePassword?: boolean;
+}
+
+export interface Option {
+  value: string;
+  label: string;
+}
+
+export type FieldType = 'text' | 'textarea' | 'email' | 'url' | 'phone' | 'number' | 'date' | 'datetime' | 'select' | 'toggle' | 'ref' | 'json';
+
+export interface Field {
+  key: string;
+  type: FieldType;
+  label: string;
+  help?: string;
+  placeholder?: string;
+  required: boolean;
+  readOnly: boolean;
+  createOnly: boolean;
+  section?: string;
+  sensitive: boolean;
+  min?: number;
+  max?: number;
+  integer?: boolean;
+  unit?: string;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: { source: string; flags: string };
+  patternMessage?: string;
+  options?: Option[];
+  resource?: string;
+}
+
+export interface ActionMeta {
+  name: string;
+  label: string;
+  description?: string;
+  input: Field[];
+  confirm: string | null;
+  bulk: boolean;
+  global: boolean;
+  danger: boolean;
+}
+
+export interface FilterMeta {
+  name: string;
+  label: string;
+  kind: 'field' | 'named';
+  type?: FieldType;
+  options?: Option[];
+  resource?: string;
+}
+
+export interface ResourceMeta {
+  name: string;
+  label: { one: string; many: string };
+  description?: string;
+  fields: Field[];
+  columns: string[];
+  search: boolean;
+  filters: FilterMeta[];
+  sort?: string;
+  pageSize: number;
+  trash: boolean;
+  actions: ActionMeta[];
+  can: { create: boolean; update: boolean; delete: boolean };
+  menu: { group?: string; order: number; hidden: boolean };
+}
+
+export interface Manifest {
+  contract: string;
+  kit: { name: string; version: string };
+  app: { name: string };
+  project: string | null;
+  auth: { accounts: boolean; smtailor: boolean };
+  actor: Actor;
+  resources: ResourceMeta[];
+  settings: { group: string; label: string; canEdit: boolean }[];
+  metrics: { id: string; label: string }[];
+}
+
+export interface Capabilities {
+  contract: string;
+  app: { name: string };
+  auth: { accounts: boolean; smtailor: boolean };
+}
+
+export type Refs = Record<string, Record<string, string>>;
+
+export interface RecordItem {
+  id: string;
+  title: string;
+  values: Record<string, unknown>;
+  deleted: boolean;
+}
+
+export interface ListResponse {
+  items: RecordItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  view: 'active' | 'trash';
+  refs: Refs;
+}
+
+export interface Detail {
+  item: RecordItem;
+  refs: Refs;
+  actions: string[];
+  can: { update: boolean; delete: boolean };
+}
+
+export interface ActionOutput {
+  message?: string;
+  secret?: { label: string; value: string };
+  item?: Detail | null;
+  done?: number;
+  failed?: { id: string; message: string }[];
+}
+
+export interface Metric {
+  id: string;
+  label: string;
+  description?: string;
+  format: 'number' | 'percent' | 'currency';
+  unit?: string;
+  link?: { resource: string; filter?: Record<string, string> };
+  attention: boolean;
+  value: number | null;
+  hint?: string;
+  error?: string;
+}
+
+export interface SettingsGroup {
+  group: string;
+  label: string;
+  description?: string;
+  fields: Field[];
+  values: Record<string, unknown>;
+  canEdit: boolean;
+}
+
+export interface AuditEntry {
+  id: string;
+  at: string;
+  actor: { id: string; name: string; email?: string; via: string };
+  resource?: string;
+  recordId?: string;
+  recordTitle?: string;
+  op: string;
+  changes: { field: string; label: string; before: unknown; after: unknown }[];
+  message?: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface PanelConfig {
+  api: string;
+  base: string;
+  title: string;
+}

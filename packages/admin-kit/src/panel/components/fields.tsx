@@ -1,0 +1,354 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { usePanel } from '../context';
+import { displayText, isEmptyValue } from '../format';
+import { Link } from '../router';
+import type { Field, Refs } from '../types';
+
+export type FormValue = string | boolean;
+export type FormState = Record<string, FormValue>;
+
+function pad(n: number) {
+  return String(n).padStart(2, '0');
+}
+
+function isoToLocalInput(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Wartość z API → wartość pola formularza. */
+export function toForm(field: Field, value: unknown): FormValue {
+  if (field.type === 'toggle') return Boolean(value);
+  if (value === null || value === undefined) return '';
+  if (field.type === 'datetime') return isoToLocalInput(String(value));
+  if (field.type === 'json') return JSON.stringify(value, null, 2);
+  return String(value);
+}
+
+/** Wartość pola formularza → wartość do wysłania. */
+export function fromForm(field: Field, value: FormValue | undefined): unknown {
+  if (field.type === 'toggle') return Boolean(value);
+  const text = typeof value === 'string' ? value : '';
+  if (['number', 'date', 'datetime', 'ref', 'select'].includes(field.type) && text.trim() === '') return null;
+  if (field.type === 'datetime') {
+    const d = new Date(text);
+    return Number.isNaN(d.getTime()) ? text : d.toISOString();
+  }
+  return text;
+}
+
+export function initialForm(fields: Field[], values: Record<string, unknown> = {}): FormState {
+  return Object.fromEntries(fields.map((f) => [f.key, toForm(f, values[f.key])]));
+}
+
+/** Zmienione pola (do PATCH). */
+export function changedValues(fields: Field[], form: FormState, original: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const field of fields) {
+    const next = fromForm(field, form[field.key]);
+    const before = fromForm(field, toForm(field, original[field.key]));
+    if (JSON.stringify(next ?? null) !== JSON.stringify(before ?? null)) out[field.key] = next;
+  }
+  return out;
+}
+
+export function formPayload(fields: Field[], form: FormState): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const field of fields) {
+    const value = fromForm(field, form[field.key]);
+    if (field.type !== 'toggle' && (value === null || value === '') && !field.required) continue;
+    out[field.key] = value;
+  }
+  return out;
+}
+
+interface InputProps {
+  field: Field;
+  value: FormValue | undefined;
+  onChange: (value: FormValue) => void;
+  error?: string;
+  disabled?: boolean;
+  autoFocus?: boolean;
+  refs?: Refs;
+}
+
+export function FieldInput({ field, value, onChange, error, disabled, autoFocus, refs }: InputProps) {
+  const id = useId();
+  const helpId = `${id}-help`;
+  const errorId = `${id}-error`;
+  const described = [field.help ? helpId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined;
+  const common = {
+    id,
+    disabled,
+    autoFocus,
+    'aria-invalid': error ? true : undefined,
+    'aria-describedby': described,
+    placeholder: field.placeholder,
+  } as const;
+  const text = typeof value === 'string' ? value : '';
+
+  let control: ReactNode;
+  switch (field.type) {
+    case 'textarea':
+      control = <textarea {...common} rows={4} value={text} maxLength={field.maxLength} onChange={(e) => onChange(e.target.value)} />;
+      break;
+    case 'json':
+      control = <textarea {...common} rows={6} value={text} readOnly className="mono" />;
+      break;
+    case 'number':
+      control = (
+        <div className="input-unit">
+          <input {...common} type="text" inputMode="decimal" value={text} onChange={(e) => onChange(e.target.value)} />
+          {field.unit ? <span className="unit">{field.unit}</span> : null}
+        </div>
+      );
+      break;
+    case 'date':
+      control = <input {...common} type="date" value={text} onChange={(e) => onChange(e.target.value)} />;
+      break;
+    case 'datetime':
+      control = <input {...common} type="datetime-local" value={text} onChange={(e) => onChange(e.target.value)} />;
+      break;
+    case 'select':
+      control = (
+        <select {...common} value={text} onChange={(e) => onChange(e.target.value)}>
+          <option value="">{field.required ? 'Wybierz…' : '—'}</option>
+          {field.options?.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      );
+      break;
+    case 'toggle':
+      control = (
+        <label className="switch">
+          <input {...common} type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} />
+          <span className="switch-track" aria-hidden />
+          <span>{value ? 'Tak' : 'Nie'}</span>
+        </label>
+      );
+      break;
+    case 'ref':
+      control = <RefInput {...common} resource={field.resource!} value={text} onChange={onChange} knownTitle={refs?.[field.resource!]?.[text]} />;
+      break;
+    default:
+      control = (
+        <input
+          {...common}
+          type={field.type === 'email' ? 'email' : field.type === 'url' ? 'url' : field.type === 'phone' ? 'tel' : 'text'}
+          autoComplete="off"
+          value={text}
+          maxLength={field.maxLength}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      );
+  }
+
+  return (
+    <div className={`field${error ? ' field-error' : ''}`}>
+      {field.type === 'toggle' ? (
+        <span className="field-label" id={`${id}-label`}>
+          {field.label}
+        </span>
+      ) : (
+        <label className="field-label" htmlFor={id}>
+          {field.label}
+          {field.required ? <span className="required" aria-label="wymagane"> *</span> : null}
+        </label>
+      )}
+      {control}
+      {field.help ? (
+        <p className="field-help" id={helpId}>
+          {field.help}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="field-message" id={errorId}>
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Wybór rekordu innego zasobu z podpowiedziami. */
+function RefInput({
+  resource,
+  value,
+  onChange,
+  knownTitle,
+  id,
+  disabled,
+  ...rest
+}: {
+  resource: string;
+  value: string;
+  onChange: (value: string) => void;
+  knownTitle?: string;
+  id: string;
+  disabled?: boolean;
+  autoFocus?: boolean;
+  placeholder?: string;
+  'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
+}) {
+  const { api } = usePanel();
+  const [title, setTitle] = useState(knownTitle ?? '');
+  const [query, setQuery] = useState<string | null>(null);
+  const [items, setItems] = useState<{ id: string; title: string }[]>([]);
+  const [active, setActive] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const listId = `${id}-list`;
+  const blurTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (!value) {
+      setTitle('');
+      return;
+    }
+    if (knownTitle) {
+      setTitle(knownTitle);
+      return;
+    }
+    let alive = true;
+    api.lookup(resource, `?ids=${encodeURIComponent(value)}`).then(
+      (res) => alive && setTitle(res.items[0]?.title ?? value),
+      () => alive && setTitle(value),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api, resource, value, knownTitle]);
+
+  useEffect(() => {
+    if (query === null) return;
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      api.lookup(resource, query ? `?q=${encodeURIComponent(query)}` : '').then(
+        (res) => {
+          setItems(res.items);
+          setActive(0);
+          setLoading(false);
+        },
+        () => setLoading(false),
+      );
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [api, resource, query]);
+
+  const choose = (item: { id: string; title: string }) => {
+    onChange(item.id);
+    setTitle(item.title);
+    setQuery(null);
+  };
+
+  const open = query !== null;
+  return (
+    <div className="ref-input">
+      <input
+        {...rest}
+        id={id}
+        disabled={disabled}
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        autoComplete="off"
+        value={open ? query : title}
+        placeholder={rest.placeholder ?? 'Zacznij pisać, żeby wyszukać…'}
+        onFocus={() => setQuery('')}
+        onChange={(e) => setQuery(e.target.value)}
+        onBlur={() => {
+          blurTimer.current = window.setTimeout(() => setQuery(null), 150);
+        }}
+        onKeyDown={(e) => {
+          if (!open) return;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setActive((a) => Math.min(items.length - 1, a + 1));
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setActive((a) => Math.max(0, a - 1));
+          } else if (e.key === 'Enter' && items[active]) {
+            e.preventDefault();
+            choose(items[active]);
+          } else if (e.key === 'Escape') {
+            e.stopPropagation();
+            setQuery(null);
+          }
+        }}
+      />
+      {value && !disabled ? (
+        <button
+          type="button"
+          className="ref-clear"
+          aria-label="Wyczyść"
+          onClick={() => {
+            onChange('');
+            setTitle('');
+          }}
+        >
+          ×
+        </button>
+      ) : null}
+      {open ? (
+        <ul className="ref-list" id={listId} role="listbox" onMouseDown={(e) => e.preventDefault()}>
+          {loading && !items.length ? <li className="ref-empty">Szukam…</li> : null}
+          {!loading && !items.length ? <li className="ref-empty">Nic nie znaleziono</li> : null}
+          {items.map((item, index) => (
+            <li key={item.id} role="option" aria-selected={index === active} className={index === active ? 'active' : ''} onClick={() => choose(item)}>
+              {item.title}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/** Wartość pola do podglądu (szczegóły, tabela). */
+export function FieldValue({ field, value, refs, compact }: { field: Field; value: unknown; refs?: Refs; compact?: boolean }) {
+  if (isEmptyValue(value)) return <span className="muted">—</span>;
+  const text = displayText(field, value, refs);
+  switch (field.type) {
+    case 'ref':
+      return field.resource ? (
+        <Link to={`/r/${field.resource}/${encodeURIComponent(String(value))}`} onClick={(e) => e.stopPropagation()}>
+          {text}
+        </Link>
+      ) : (
+        <>{text}</>
+      );
+    case 'email':
+      return compact ? <>{text}</> : <a href={`mailto:${text}`}>{text}</a>;
+    case 'url':
+      return compact ? (
+        <>{text}</>
+      ) : (
+        <a href={text} target="_blank" rel="noopener noreferrer">
+          {text}
+        </a>
+      );
+    case 'toggle':
+      return <span className={value ? 'yes' : 'no'}>{text}</span>;
+    case 'textarea':
+      return compact ? <span className="clip">{text}</span> : <span className="pre">{text}</span>;
+    case 'json':
+      return compact ? <span className="mono clip">{text}</span> : <pre className="mono json">{JSON.stringify(value, null, 2)}</pre>;
+    default:
+      return <>{text}</>;
+  }
+}
+
+/** Pola pogrupowane według `section`. */
+export function groupBySection(fields: Field[]): { section?: string; fields: Field[] }[] {
+  const groups = new Map<string | undefined, Field[]>();
+  for (const field of fields) {
+    if (!groups.has(field.section)) groups.set(field.section, []);
+    groups.get(field.section)!.push(field);
+  }
+  return [...groups].map(([section, list]) => ({ section, fields: list }));
+}

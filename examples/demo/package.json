@@ -1,0 +1,17 @@
+{
+  "name": "smtailor-demo",
+  "private": true,
+  "description": "Przykładowa aplikacja z panelem: app-kit + admin-kit na syntetycznych danych.",
+  "type": "commonjs",
+  "main": "app.js",
+  "scripts": {
+    "start": "node server.js",
+    "test:e2e": "node --test e2e.test.mjs"
+  },
+  "dependencies": {
+    "@smtailor/admin-kit": "*",
+    "@smtailor/app-kit": "*",
+    "express": "^4.22.3",
+    "mongoose": "^9.13.6"
+  }
+}

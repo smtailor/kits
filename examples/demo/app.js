@@ -1,0 +1,219 @@
+// Przykładowa aplikacja „Flota”: firmy, pojazdy i zgłoszenia serwisowe.
+// Dane są wymyślone (generowane w seed.js), bez danych osobowych.
+const express = require('express');
+const mongoose = require('mongoose');
+const { smtailor } = require('@smtailor/app-kit');
+const { serveAdmin } = require('@smtailor/admin-kit');
+
+const Company = mongoose.models.Company || mongoose.model('Company', new mongoose.Schema({
+  name: { type: String, required: true },
+  nip: String,
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  phone: String,
+  city: String,
+  status: { type: String, enum: ['active', 'blocked'], default: 'active' },
+  blockedReason: String,
+  validUntil: Date,
+  notes: String,
+  createdAt: { type: Date, default: Date.now },
+}, { collection: 'companies' }));
+
+const Vehicle = mongoose.models.Vehicle || mongoose.model('Vehicle', new mongoose.Schema({
+  companyId: { type: String, required: true, index: true },
+  make: { type: String, required: true },
+  model: String,
+  year: String,
+  vin: String,
+  plate: String,
+  mass: { type: new mongoose.Schema({ tyres: { type: Number, default: 0 }, batteries: { type: Number, default: 0 } }, { _id: false, strict: false }), default: () => ({}) },
+  deletedAt: { type: Date, default: null },
+}, { collection: 'vehicles' }));
+
+const Request = mongoose.models.ServiceRequest || mongoose.model('ServiceRequest', new mongoose.Schema({
+  companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true },
+  vehicleId: { type: String },
+  subject: { type: String, required: true },
+  message: String,
+  status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+  decidedAt: Date,
+  createdAt: { type: Date, default: Date.now },
+}, { collection: 'service_requests' }));
+
+function createKit() {
+  const kit = smtailor({ name: 'Flota (demo)', mongoose, express });
+
+  kit.defineResource('companies', {
+    model: Company,
+    label: { one: 'Firma', many: 'Firmy' },
+    title: (c) => c.name,
+    fields: {
+      name: { type: 'text', label: 'Nazwa', required: true, section: 'Dane firmy' },
+      nip: { type: 'text', label: 'NIP', pattern: /^\d{10}$/, patternMessage: 'NIP to 10 cyfr.', section: 'Dane firmy' },
+      city: { type: 'text', label: 'Miasto', section: 'Dane firmy' },
+      email: { type: 'email', label: 'E-mail', required: true, createOnly: true, section: 'Kontakt' },
+      phone: { type: 'phone', label: 'Telefon', section: 'Kontakt' },
+      status: { type: 'select', label: 'Status', options: { active: 'Aktywna', blocked: 'Zablokowana' }, readOnly: true, section: 'Konto' },
+      blockedReason: { type: 'text', label: 'Powód blokady', readOnly: true, section: 'Konto' },
+      validUntil: { type: 'date', label: 'Konto ważne do', section: 'Konto' },
+      notes: { type: 'textarea', label: 'Notatki', section: 'Konto' },
+      createdAt: { type: 'datetime', label: 'Utworzono', readOnly: true, section: 'Konto' },
+    },
+    list: { columns: ['name', 'city', 'email', 'status', 'validUntil'], sort: 'name' },
+    search: ['name', 'nip', 'email', 'city'],
+    filters: { status: true, validUntil: true, city: true },
+    actions: {
+      block: {
+        label: 'Zablokuj',
+        danger: true,
+        bulk: true,
+        input: { reason: { type: 'textarea', label: 'Powód', required: true } },
+        visible: (c) => c.status !== 'blocked',
+        run: async (company, { reason }, ctx) => {
+          company.status = 'blocked';
+          company.blockedReason = reason;
+          await company.save();
+          ctx.log(`Powód: ${reason}`);
+          return 'Firma zablokowana.';
+        },
+      },
+      unblock: {
+        label: 'Odblokuj',
+        visible: (c) => c.status === 'blocked',
+        run: async (company) => {
+          company.status = 'active';
+          company.blockedReason = undefined;
+          await company.save();
+          return 'Firma odblokowana.';
+        },
+      },
+      extend: {
+        label: 'Przedłuż konto',
+        input: { days: { type: 'number', label: 'O ile dni', integer: true, min: 1, max: 3650, required: true } },
+        run: async (company, { days }) => {
+          const base = company.validUntil && company.validUntil > new Date() ? company.validUntil : new Date();
+          company.validUntil = new Date(base.getTime() + days * 86400000);
+          await company.save();
+          return `Konto ważne do ${company.validUntil.toISOString().slice(0, 10)}.`;
+        },
+      },
+    },
+  });
+
+  kit.defineResource('vehicles', {
+    model: Vehicle,
+    label: { one: 'Pojazd', many: 'Pojazdy' },
+    softDelete: 'deletedAt',
+    title: (v) => [v.make, v.model, v.year && `(${v.year})`].filter(Boolean).join(' '),
+    fields: {
+      make: { type: 'text', label: 'Marka', required: true },
+      model: { type: 'text', label: 'Model' },
+      year: { type: 'text', label: 'Rocznik', pattern: /^\d{4}$/, patternMessage: 'Podaj rok, np. 2019.' },
+      plate: { type: 'text', label: 'Rejestracja' },
+      vin: { type: 'text', label: 'VIN', sensitive: true },
+      companyId: { type: 'ref', resource: 'companies', label: 'Właściciel', required: true },
+      'mass.tyres': { type: 'number', label: 'Opony', unit: 'kg', min: 0, section: 'Masy odpadów' },
+      'mass.batteries': { type: 'number', label: 'Akumulatory', unit: 'kg', min: 0, section: 'Masy odpadów' },
+    },
+    list: { columns: ['make', 'model', 'year', 'plate', 'companyId', 'mass.tyres'], sort: 'make' },
+    search: ['make', 'model', 'plate', 'vin'],
+    filters: { companyId: true, 'mass.tyres': true, noVin: { label: 'Bez VIN', where: { vin: { $in: [null, ''] } } } },
+    actions: {
+      transfer: {
+        label: 'Przenieś do innej firmy',
+        input: { companyId: { type: 'ref', resource: 'companies', label: 'Nowy właściciel', required: true } },
+        run: async (vehicle, { companyId }) => {
+          vehicle.companyId = String(companyId);
+          await vehicle.save();
+          return 'Pojazd przeniesiony.';
+        },
+      },
+    },
+  });
+
+  kit.defineResource('requests', {
+    model: Request,
+    label: { one: 'Zgłoszenie', many: 'Zgłoszenia serwisowe' },
+    title: (r) => r.subject,
+    fields: {
+      subject: { type: 'text', label: 'Temat', required: true },
+      companyId: { type: 'ref', resource: 'companies', label: 'Firma', required: true },
+      vehicleId: { type: 'ref', resource: 'vehicles', label: 'Pojazd' },
+      message: { type: 'textarea', label: 'Treść' },
+      status: { type: 'select', label: 'Status', options: { pending: 'Oczekuje', approved: 'Przyjęte', rejected: 'Odrzucone' }, readOnly: true },
+      decidedAt: { type: 'datetime', label: 'Decyzja', readOnly: true },
+      createdAt: { type: 'datetime', label: 'Wysłano', readOnly: true },
+    },
+    list: { columns: ['subject', 'companyId', 'status', 'createdAt'], sort: '-createdAt' },
+    search: ['subject', 'message'],
+    filters: { status: true, companyId: true },
+    access: { create: false },
+    actions: {
+      approve: {
+        label: 'Przyjmij',
+        bulk: true,
+        visible: (r) => r.status === 'pending',
+        run: async (r) => {
+          r.status = 'approved';
+          r.decidedAt = new Date();
+          await r.save();
+          return 'Zgłoszenie przyjęte.';
+        },
+      },
+      reject: {
+        label: 'Odrzuć',
+        danger: true,
+        confirm: 'Firma dostanie informację o odrzuceniu. Kontynuować?',
+        visible: (r) => r.status === 'pending',
+        run: async (r) => {
+          r.status = 'rejected';
+          r.decidedAt = new Date();
+          await r.save();
+          return 'Zgłoszenie odrzucone.';
+        },
+      },
+    },
+    menu: { order: 5 },
+  });
+
+  kit.defineSettings('company', {
+    label: 'Dane operatora',
+    description: 'Pokazywane w stopce strony i w wiadomościach do firm.',
+    fields: {
+      name: { type: 'text', label: 'Nazwa', required: true },
+      phone: { type: 'phone', label: 'Telefon' },
+      email: { type: 'email', label: 'E-mail kontaktowy' },
+      defaultValidityDays: { type: 'number', label: 'Ważność nowego konta', unit: 'dni', integer: true, min: 1, max: 3650 },
+      registrationOpen: { type: 'toggle', label: 'Rejestracja otwarta' },
+    },
+    defaults: { name: 'Flota Demo', defaultValidityDays: 365, registrationOpen: true },
+    public: ['name', 'phone', 'email', 'registrationOpen'],
+  });
+
+  kit.defineMetric('pending-requests', {
+    label: 'Zgłoszenia do decyzji',
+    value: () => Request.countDocuments({ status: 'pending' }),
+    link: { resource: 'requests', filter: { status: 'pending' } },
+    attention: true,
+    ttl: 5,
+  });
+  kit.defineMetric('companies', { label: 'Aktywne firmy', value: () => Company.countDocuments({ status: 'active' }), link: { resource: 'companies', filter: { status: 'active' } }, ttl: 5 });
+  kit.defineMetric('tyres', {
+    label: 'Opony łącznie',
+    unit: 'kg',
+    ttl: 5,
+    value: async () => (await Vehicle.aggregate([{ $match: { deletedAt: null } }, { $group: { _id: null, sum: { $sum: '$mass.tyres' } } }]))[0]?.sum ?? 0,
+  });
+
+  return kit;
+}
+
+function createApp(kit = createKit()) {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use('/smtailor', kit.router());
+  app.use('/admin', serveAdmin({ api: '/smtailor', title: 'Flota (demo)' }));
+  app.get('/', (_req, res) => res.redirect('/admin/'));
+  return { app, kit };
+}
+
+module.exports = { createApp, createKit, Company, Vehicle, Request };

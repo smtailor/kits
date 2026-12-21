@@ -10,7 +10,13 @@
     "directory": "packages/app-kit"
   },
   "homepage": "https://github.com/smtailor/kits/tree/main/packages/app-kit#readme",
-  "keywords": ["smtailor", "admin", "express", "mongoose", "panel"],
+  "keywords": [
+    "smtailor",
+    "admin",
+    "express",
+    "mongoose",
+    "panel"
+  ],
   "type": "commonjs",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -51,7 +57,7 @@
     "@types/node": "^22.20.8",
     "express": "^4.22.3",
     "mongodb-memory-server": "^12.1.0",
-    "mongoose": "^8.24.15",
+    "mongoose": "^9.13.6",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3"
   }

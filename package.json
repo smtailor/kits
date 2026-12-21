@@ -3,7 +3,9 @@
   "private": true,
   "description": "Biblioteki SMTailor do budowania aplikacji z panelem administracyjnym.",
   "workspaces": [
-    "packages/app-kit"
+    "packages/app-kit",
+    "packages/admin-kit",
+    "examples/demo"
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",

@@ -5,7 +5,7 @@ Otwarte biblioteki SMTailor do budowania aplikacji z panelem administracyjnym. A
 | Paczka                                        | Do czego                                                                                     |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | [`@smtailor/app-kit`](packages/app-kit)       | backend: zmienne środowiskowe, zasoby i akcje panelu, ustawienia, liczby, konta, dziennik     |
-| `@smtailor/admin-kit` (w przygotowaniu)       | panel administracyjny rysowany z opisu udostępnianego przez app-kit                           |
+| [`@smtailor/admin-kit`](packages/admin-kit)   | panel administracyjny rysowany z opisu udostępnianego przez app-kit                           |
 
 ## Praca w repozytorium
 
@@ -16,7 +16,11 @@ npm install
 npm run typecheck
 npm test        # testy uruchamiają MongoDB w pamięci (mongodb-memory-server)
 npm run build
+npm start -w examples/demo            # przykładowa aplikacja z panelem na http://localhost:5001/admin/
+npm run test:e2e -w examples/demo     # test panelu w przeglądarce (Playwright)
 ```
+
+Przykład w `examples/demo` używa wyłącznie wymyślonych danych.
 
 Zmiany trafiają na `main` przez pull request z zielonym CI. Wersje paczek publikuje zespół SMTailor.
 
