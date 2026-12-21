@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: node ${{ matrix.node }} · express ${{ matrix.express }} · mongoose ${{ matrix.mongoose }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24]
+        express: [4, 5]
+        mongoose: [8]
+        include:
+          - { node: 22, express: 4, mongoose: 7 }
+          - { node: 22, express: 5, mongoose: 9 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Pamięć podręczna MongoDB do testów
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+      - name: Wersje express i mongoose z macierzy
+        run: npm install --no-save express@${{ matrix.express }} mongoose@${{ matrix.mongoose }} -w packages/app-kit
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test

@@ -1,0 +1,291 @@
+import type { Request, Router } from 'express';
+import type { Connection, Mongoose } from 'mongoose';
+import { AuditLog } from './audit';
+import { LocalAuth, adminsResource, minimalCtx } from './auth';
+import { checkResources } from './check';
+import { ResourceService } from './data';
+import { DefinitionError, userError } from './errors';
+import { publicField } from './fields';
+import { internalModels, type InternalModels } from './internal-models';
+import { Metrics, type MetricDef } from './metrics';
+import { DEFAULT_LEVELS, normalizeResource, type NormalizedResource, type ResourceDef } from './resource';
+import { buildRouter } from './router';
+import { SettingsStore, type SettingsDef } from './settings';
+import { allowed, type Actor, type Ctx, type Level, type Logger } from './types';
+import { platformEnv } from './env';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const KIT_VERSION: string = require('../package.json').version;
+
+export const CONTRACT = 'smtailor.admin/1';
+export const ACCOUNTS_RESOURCE = 'smtailor-accounts';
+
+export interface KitOptions {
+  /** Nazwa aplikacji w panelu. */
+  name?: string;
+  /** Identyfikator projektu w SMTailor (SMTAILOR_PROJECT_ID). Bez niego aplikacja działa samodzielnie. */
+  project?: string;
+  /** Instancja Mongoose projektu; domyślnie `require('mongoose')`. */
+  mongoose?: Mongoose;
+  /** Połączenie z bazą; domyślnie `mongoose.connection`. */
+  connection?: Connection;
+  /** Instancja Express projektu; domyślnie `require('express')`. */
+  express?: any;
+  /** Konta panelu w aplikacji (logowanie e-mailem i hasłem). Domyślnie włączone. */
+  accounts?: boolean;
+  /** Własne logowanie (np. token SMTailor w etapie 2, testy). Zwraca osobę albo `null`. */
+  authenticate?: (req: Request) => Actor | null | Promise<Actor | null>;
+  /** Ile godzin trwa sesja panelu. Domyślnie 12. */
+  sessionHours?: number;
+  /** Po ilu dniach usuwać wpisy dziennika zmian. Domyślnie nigdy. */
+  auditRetentionDays?: number;
+  logger?: Logger;
+}
+
+export interface KitInternals {
+  options: KitOptions;
+  models: InternalModels;
+  audit: AuditLog;
+  settings: SettingsStore;
+  metrics: Metrics;
+  auth: LocalAuth | null;
+  service: ResourceService;
+  resources: Map<string, NormalizedResource>;
+}
+
+/**
+ * Punkt wejścia app-kit.
+ *
+ * ```js
+ * const { smtailor } = require('@smtailor/app-kit');
+ * const kit = smtailor({ name: 'Ekomis' });
+ * kit.defineResource('vehicles', { model: Vehicle, fields: { … } });
+ * app.use('/smtailor', kit.router());
+ * ```
+ */
+export function smtailor(options: KitOptions = {}): Kit {
+  return new Kit(options);
+}
+
+export class Kit {
+  readonly express: any;
+  readonly mongoose: Mongoose;
+  private readonly options: KitOptions;
+  private readonly connection: Connection;
+  private readonly models: InternalModels;
+  private readonly audit: AuditLog;
+  private readonly settingsStore: SettingsStore;
+  private readonly metrics: Metrics;
+  private readonly auth: LocalAuth | null;
+  private readonly resourceDefs = new Map<string, ResourceDef>();
+  private readonly resources = new Map<string, NormalizedResource>();
+  private readonly problems: string[] = [];
+  private readonly pendingMetrics: [string, MetricDef][] = [];
+  private service: ResourceService | null = null;
+  private builtRouter: Router | null = null;
+  private readonly logger: Logger;
+
+  constructor(options: KitOptions = {}) {
+    this.options = { accounts: true, sessionHours: 12, ...options, project: options.project ?? platformEnv().projectId };
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    this.mongoose = options.mongoose ?? require('mongoose');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    this.express = options.express ?? require('express');
+    this.connection = options.connection ?? this.mongoose.connection;
+    this.logger = options.logger ?? console;
+    this.metrics = new Metrics(this.logger);
+    this.models = internalModels(this.mongoose, this.connection, { auditRetentionDays: options.auditRetentionDays });
+    this.audit = new AuditLog(this.models);
+    this.settingsStore = new SettingsStore(() => this.models, () => this.audit);
+    this.auth = this.options.accounts ? new LocalAuth(() => this.models, () => this.audit, this.options.sessionHours!) : null;
+  }
+
+  private assertOpen(what: string) {
+    if (this.builtRouter) throw new Error(`${what}: definicje dodaje się przed wywołaniem kit.router().`);
+  }
+
+  /** Zasób w panelu: lista, szczegóły, edycja, kosz i akcje na modelu Mongoose. */
+  defineResource<R = any>(name: string, def: ResourceDef<R>): this {
+    this.assertOpen(`defineResource('${name}')`);
+    if (this.resourceDefs.has(name)) this.problems.push(`${name}: zasób jest zdefiniowany dwa razy`);
+    if (name.startsWith('smtailor-')) this.problems.push(`${name}: przedrostek smtailor- jest zarezerwowany`);
+    this.resourceDefs.set(name, def as ResourceDef);
+    return this;
+  }
+
+  /** Grupa ustawień edytowanych w panelu. */
+  defineSettings(group: string, def: SettingsDef): this {
+    this.assertOpen(`defineSettings('${group}')`);
+    this.settingsStore.define(group, def, this.problems);
+    return this;
+  }
+
+  /** Kafelek z liczbą na stronie startowej panelu. */
+  defineMetric(id: string, def: MetricDef): this {
+    this.assertOpen(`defineMetric('${id}')`);
+    this.pendingMetrics.push([id, def]);
+    return this;
+  }
+
+  /** Wartości grupy ustawień (z domyślnymi). */
+  settings<T = Record<string, unknown>>(group: string): Promise<T> {
+    return this.settingsStore.values(group) as Promise<T>;
+  }
+
+  /** Błąd dla panelu, do rzucenia z hooków i akcji. */
+  userError(message: string, fields?: Record<string, string>) {
+    return userError(message, fields);
+  }
+
+  private prepare() {
+    if (this.service) return;
+    const problems = [...this.problems];
+    for (const [name, def] of this.resourceDefs) this.resources.set(name, normalizeResource(name, def, problems));
+    if (this.auth) {
+      this.resources.set(ACCOUNTS_RESOURCE, normalizeResource(ACCOUNTS_RESOURCE, adminsResource(() => this.models, () => this.auth!), problems));
+    }
+    for (const [id, def] of this.pendingMetrics) this.metrics.define(id, def, problems, (name) => this.resources.has(name));
+    const { errors, warnings } = checkResources(this.resources);
+    problems.push(...errors);
+    this.problems.splice(0, this.problems.length, ...problems);
+    for (const warning of warnings) this.logger.warn(`[smtailor] ⚠ ${warning}`);
+    this.service = new ResourceService(this.mongoose, this.resources, this.audit);
+  }
+
+  /** Sprawdza opis panelu bez uruchamiania serwera (np. w CI). */
+  check(): { errors: string[] } {
+    this.prepare();
+    return { errors: [...this.problems] };
+  }
+
+  /** Router Express z API panelu. Zamontuj pod `/smtailor`, przed własnym CORS aplikacji. */
+  router(): Router {
+    if (this.builtRouter) return this.builtRouter;
+    this.prepare();
+    if (this.problems.length) throw new DefinitionError(this.problems);
+    this.builtRouter = buildRouter(this);
+    return this.builtRouter;
+  }
+
+  /** Kontekst operacji dla danej osoby. */
+  context(actor: Actor, req?: Request): Ctx {
+    const logs: string[] = [];
+    const ctx: Ctx & { _logs: string[] } = {
+      actor,
+      level: actor.level,
+      ...(req ? { req } : {}),
+      _logs: logs,
+      log: (message: string) => {
+        logs.push(String(message));
+      },
+      settings: <T>(group: string) => this.settingsStore.values(group) as Promise<T>,
+    };
+    return ctx;
+  }
+
+  internals(): KitInternals {
+    this.prepare();
+    return {
+      options: this.options,
+      models: this.models,
+      audit: this.audit,
+      settings: this.settingsStore,
+      metrics: this.metrics,
+      auth: this.auth,
+      service: this.service!,
+      resources: this.resources,
+    };
+  }
+
+  capabilities() {
+    return {
+      contract: CONTRACT,
+      kit: { name: '@smtailor/app-kit', version: KIT_VERSION },
+      app: { name: this.options.name ?? 'Aplikacja' },
+      project: this.options.project ?? null,
+      auth: { accounts: Boolean(this.auth), smtailor: false },
+    };
+  }
+
+  /** Opis panelu dla zalogowanej osoby: zakładki, pola, filtry, akcje, ustawienia, liczby. */
+  manifest(ctx: Ctx) {
+    this.prepare();
+    const service = this.service!;
+    const can = (resource: NormalizedResource, op: keyof typeof DEFAULT_LEVELS) => {
+      try {
+        return allowed(resource.def.access?.[op], DEFAULT_LEVELS[op], ctx);
+      } catch {
+        return true;
+      }
+    };
+    const resources = [...this.resources.values()]
+      .filter((r) => service.can(r, 'read', ctx))
+      .sort((a, b) => a.menu.order - b.menu.order)
+      .map((r) => ({
+        name: r.name,
+        label: r.label,
+        ...(r.def.description ? { description: r.def.description } : {}),
+        fields: [...r.fields.values()].map(publicField),
+        columns: r.columns,
+        search: r.search.length > 0,
+        filters: r.filters.map((f) => ({
+          name: f.name,
+          label: f.label,
+          kind: f.kind,
+          ...(f.field ? { type: f.field.type, ...(f.field.options ? { options: f.field.options } : {}), ...(f.field.resource ? { resource: f.field.resource } : {}) } : {}),
+        })),
+        sort: r.sort,
+        pageSize: r.pageSize,
+        trash: Boolean(r.softDelete),
+        actions: [...r.actions.values()]
+          .filter((a) => !a.builtin)
+          .filter((a) => !a.global || service.canAction(r, a, ctx))
+          .map((a) => ({
+            name: a.name,
+            label: a.label,
+            ...(a.description ? { description: a.description } : {}),
+            input: a.input.map(publicField),
+            confirm: a.confirm === true ? 'Na pewno?' : a.confirm || null,
+            bulk: Boolean(a.bulk),
+            global: Boolean(a.global),
+            danger: Boolean(a.danger),
+          })),
+        can: { create: can(r, 'create'), update: can(r, 'update'), delete: can(r, 'delete') },
+        menu: r.menu,
+      }));
+    return {
+      ...this.capabilities(),
+      actor: ctx.actor,
+      resources,
+      settings: this.settingsStore.manifest(ctx),
+      metrics: this.metrics.manifest(ctx),
+    };
+  }
+
+  /** Nowe konto panelu z hasłem tymczasowym (np. pierwsze konto po wdrożeniu). */
+  async createAdmin(input: { email: string; name: string; level?: Level }) {
+    if (!this.auth) throw new Error('Konta panelu są wyłączone (accounts: false).');
+    const result = await this.auth.createAdmin(input);
+    await this.audit.write({ ctx: minimalCtx({ id: 'cli', name: 'Konsola', level: 'owner', via: 'system' }), resource: ACCOUNTS_RESOURCE, recordId: result.admin.id, recordTitle: result.admin.name, op: 'create' });
+    return result;
+  }
+
+  /** Nowe hasło tymczasowe dla konta o podanym e-mailu. */
+  async resetAdminPassword(email: string) {
+    if (!this.auth) throw new Error('Konta panelu są wyłączone (accounts: false).');
+    const admin: any = await this.models.Admin.findOne({ email: String(email).trim().toLowerCase() }).lean();
+    if (!admin) throw new Error(`Nie ma konta ${email}.`);
+    return this.auth.resetPassword(admin._id);
+  }
+
+  async listAdmins() {
+    return (await this.models.Admin.find().sort({ createdAt: 1 }).lean()).map((a: any) => ({
+      id: String(a._id),
+      email: a.email,
+      name: a.name,
+      level: a.level,
+      disabled: Boolean(a.disabled),
+      lastLoginAt: a.lastLoginAt ?? null,
+    }));
+  }
+}

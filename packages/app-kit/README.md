@@ -1,0 +1,227 @@
+# @smtailor/app-kit
+
+Backend aplikacji budowanej w SMTailor. Z kilku opisów w kodzie powstaje API panelu administracyjnego (kontrakt `smtailor.admin/1`). Panel rysuje `@smtailor/admin-kit` albo SMTailor.
+
+- **Zmienne środowiskowe**: jedno miejsce, typy, sekrety zamaskowane w logach (`defineEnv`).
+- **Zasoby**: lista, wyszukiwanie, filtry, szczegóły, edycja, dodawanie i kosz na zwykłych modelach Mongoose (`defineResource`).
+- **Akcje**: przyciski na rekordzie, na zaznaczonych rekordach albo nad listą, z mini-formularzem i potwierdzeniem.
+- **Ustawienia** firmy edytowane w panelu (`defineSettings`) i **liczby** na stronie startowej (`defineMetric`).
+- **Konta panelu** z poziomami `view` / `edit` / `owner`, **dziennik zmian** każdej operacji.
+
+Działa z Express 4 i 5 oraz Mongoose 7, 8 i 9, w CommonJS i ESM. Aplikacja z app-kit działa samodzielnie, bez SMTailor.
+
+## Instalacja
+
+```bash
+npm install @smtailor/app-kit
+```
+
+## Przykład
+
+```js
+// src/admin.js
+const { smtailor } = require('@smtailor/app-kit');
+const User = require('./models/User');
+const Vehicle = require('./models/Vehicle');
+
+const kit = smtailor({ name: 'Ekomis' });
+
+kit.defineResource('users', {
+  model: User,
+  label: { one: 'Użytkownik', many: 'Użytkownicy' },
+  title: (u) => u.nazwa || u.mail,
+  fields: {
+    nazwa: { type: 'text', label: 'Nazwa firmy', required: true },
+    mail: { type: 'email', label: 'E-mail', required: true, createOnly: true },
+    nip: { type: 'text', label: 'NIP', pattern: /^\d{10}$/, patternMessage: 'NIP to 10 cyfr.' },
+    status: { type: 'select', options: { active: 'Aktywny', blocked: 'Zablokowany' }, readOnly: true },
+    data_waznosci: { type: 'date', label: 'Konto ważne do' },
+  },
+  list: { columns: ['nazwa', 'mail', 'status', 'data_waznosci'], sort: 'nazwa' },
+  search: ['nazwa', 'mail', 'nip'],
+  filters: { status: true, data_waznosci: true },
+  actions: {
+    block: {
+      label: 'Zablokuj',
+      danger: true,
+      bulk: true,
+      input: { reason: { type: 'textarea', label: 'Powód', required: true } },
+      visible: (u) => u.status !== 'blocked',
+      run: async (user, { reason }, ctx) => {
+        user.status = 'blocked';
+        user.blockedReason = reason;
+        await user.save();
+        ctx.log(`Powód: ${reason}`);
+        return 'Konto zablokowane.';
+      },
+    },
+  },
+});
+
+kit.defineResource('vehicles', {
+  model: Vehicle,
+  softDelete: 'deletedAt',
+  title: (v) => `${v.marka} ${v.model} (${v.rocznik})`,
+  fields: {
+    marka: { type: 'text', required: true },
+    model: { type: 'text' },
+    rocznik: { type: 'text', pattern: /^\d{4}$/ },
+    'masy.opony': { type: 'number', label: 'Opony', unit: 'kg', min: 0 },
+    idusera: { type: 'ref', resource: 'users', label: 'Właściciel', required: true },
+  },
+  filters: { idusera: true },
+  access: { delete: 'owner' },
+});
+
+module.exports = kit;
+```
+
+```js
+// src/app.js
+const express = require('express');
+const kit = require('./admin');
+
+const app = express();
+app.set('trust proxy', 1); // za Traefikiem w Coolify: poprawny adres klienta i HTTPS
+app.use('/smtailor', kit.router()); // przed własnym CORS aplikacji
+app.use(cors(/* … */));
+// … trasy aplikacji
+```
+
+`kit.router()` sprawdza opis z modelami. Przy błędzie aplikacja nie wystartuje, a komunikat wskaże miejsce i podpowie poprawkę:
+
+```
+DefinitionError: Opis panelu SMTailor zawiera błędy:
+  ✖ vehicles.list.columns: pole „numerVim” nie ma opisu w fields (chodziło o „numerVin”?)
+  ✖ vehicles.idusera: wskazuje na zasób „uzytkownicy”, którego nie ma
+  ✖ users.password: pole jest w modelu ukryte (select: false), więc nie może trafić do panelu
+```
+
+W CI wystarczy `kit.check()`: zwraca `{ errors }` bez uruchamiania serwera.
+
+## Pierwsze konto
+
+```bash
+npx smtailor-admin create --email szef@firma.pl --name "Jan Kowalski" --level owner
+```
+
+Polecenie wypisze hasło tymczasowe. Przy pierwszym logowaniu trzeba ustawić własne. Kolejne konta dodaje właściciel w panelu (zakładka „Konta panelu”). Pozostałe polecenia: `smtailor-admin reset-password --email …` i `smtailor-admin list`. Adres bazy pochodzi z `MONGODB_URI` (albo `DATABASE_URL`, `MONGO_URI`, `--uri`).
+
+## Zmienne środowiskowe
+
+Zmienne środowiskowe służą tylko do sekretów i do wartości, które różnią się między środowiskami. Stałe aplikacji trzymaj w kodzie (`src/config.js`). Ustawienia biznesowe, które klient zmienia sam, trzymaj w panelu (`defineSettings`). `process.env` czyta się wyłącznie w `src/env.js`:
+
+```js
+// src/env.js
+const { defineEnv, secret, url, number, oneOf, list } = require('@smtailor/app-kit/env');
+
+module.exports = defineEnv({
+  MONGODB_URI: secret({ from: 'smtailor', label: 'Baza danych' }),
+  JWT_SECRET: secret({ from: 'smtailor', generate: true, minLength: 32 }),
+  EMAIL_PASSWORD: secret({ from: 'client', label: 'Hasło skrzynki', help: 'Hasło aplikacji z panelu poczty' }),
+  PUBLIC_URL: url({ label: 'Adres strony' }),
+  PAYMENTS_MODE: oneOf(['test', 'live'], { default: 'test', byEnvironment: { production: 'live' } }),
+  CORS_ORIGINS: list({ optional: true }),
+  PORT: number({ default: 5001, integer: true }),
+});
+```
+
+Gdy czegoś brakuje, start kończy się czytelnym błędem z nazwami zmiennych, bez ich wartości. Sekrety w `console.log(env)` i `JSON.stringify(env)` są zamaskowane (`••••`). `from` mówi, kto dostarcza wartość: `smtailor` (platforma), `client` (klient, np. klucz operatora płatności) albo `developer`. SMTailor pokazuje to w formularzu zmiennych projektu. `envExample(spec)` tworzy `.env.example`, a `describeEnv(spec)` zwraca opis bez wartości. Przedrostek `SMTAILOR_` jest zarezerwowany dla platformy.
+
+## Pola
+
+| `type`             | W panelu                      | Uwagi                                                              |
+| ------------------ | ----------------------------- | ------------------------------------------------------------------ |
+| `text`, `textarea` | pole tekstowe                 | `minLength`, `maxLength`, `pattern`, `patternMessage`              |
+| `email`, `url`, `phone` | pole z walidacją         |                                                                    |
+| `number`           | liczba                        | `min`, `max`, `integer`, `unit`                                    |
+| `date`, `datetime` | kalendarz                     | `date` zapisuje północ UTC, zwraca `RRRR-MM-DD`                    |
+| `select`           | lista wyboru                  | `options`: `{ wartość: 'Etykieta' }` albo tablica                  |
+| `toggle`           | przełącznik                   |                                                                    |
+| `ref`              | wybór rekordu innego zasobu   | `resource`; identyfikator zapisany tekstem zostaje tekstem         |
+| `json`             | podgląd (tylko odczyt)        |                                                                    |
+
+Wspólne opcje: `label`, `help`, `placeholder`, `required`, `readOnly`, `createOnly`, `section`, `sensitive` (wartość zamaskowana w dzienniku). Klucz może być ścieżką w podschemacie (`'masy.opony'`). Pola spoza `fields` nie trafiają do panelu, a pól ukrytych w modelu (`select: false`, np. hasła) nie da się opisać.
+
+## Zasób: wszystkie opcje
+
+```js
+kit.defineResource('nazwa', {
+  model,                         // model Mongoose
+  label: { one, many },          // nazwa w menu i nagłówkach
+  description,
+  title: (rekord) => '…',        // nazwa rekordu w nagłówku, dzienniku i odnośnikach
+  softDelete: 'deletedAt',       // kosz zamiast kasowania (pole Date); dodaje akcję „Przywróć”
+  fields: { … },
+  list: { columns: [...], sort: '-createdAt', pageSize: 25 },
+  search: ['pole', …],           // wyszukiwanie tekstowe (+ po identyfikatorze)
+  filters: {
+    status: true,                // filtr z pola (zakres dla liczb i dat, wybór dla select/ref)
+    bezVin: { label: 'Bez VIN', where: { numerVin: { $in: [null, ''] } } }, // filtr nazwany
+  },
+  scope: { typ: 'firma' },       // warunek zawsze dokładany (też funkcja ctx => warunek)
+  access: { read: 'view', create: 'edit', update: 'edit', delete: 'edit' }, // poziom, true/false albo (ctx, rekord) => bool
+  defaults: { … },               // wartości startowe nowego rekordu (też funkcja ctx => …)
+  hooks: { beforeSave, afterSave, beforeDelete, afterDelete },
+  actions: { … },
+  menu: { group: 'Sprzedaż', order: 10, hidden: false },
+});
+```
+
+**Hooki.** `beforeSave(zmiany, ctx, rekord | null)` może zmienić `zmiany` albo przerwać zapis przez `throw kit.userError('Komunikat', { pole: 'Błąd przy polu' })`. Komunikat zobaczy osoba w panelu.
+
+**Akcje.** Opcje to `label`, `run(rekord, input, ctx)`, `input` (pola mini-formularza), `confirm`, `bulk` (wiele rekordów naraz), `global` (bez rekordu), `danger`, `inTrash`, `level` i `visible(rekord, ctx)`. `run` zwraca tekst albo `{ message, secret: { label, value } }`. `secret` panel pokaże raz, z przyciskiem „Kopiuj” (np. hasło tymczasowe), i nie trafia ono do dziennika. Zmiany rekordu wykonane w akcji trafiają do dziennika automatycznie, a `ctx.log('…')` dopisuje komentarz.
+
+## Ustawienia i liczby
+
+```js
+kit.defineSettings('firma', {
+  label: 'Dane firmy',
+  fields: {
+    nazwa: { type: 'text', required: true },
+    telefon: { type: 'phone' },
+    dniWaznosciKonta: { type: 'number', integer: true, min: 1 },
+  },
+  defaults: { nazwa: 'Ekomis', dniWaznosciKonta: 365 },
+  public: ['nazwa', 'telefon'], // dostępne bez logowania: GET /smtailor/public/settings
+});
+
+const { dniWaznosciKonta } = await kit.settings('firma'); // w kodzie aplikacji
+
+kit.defineMetric('prosby', {
+  label: 'Prośby o przedłużenie',
+  value: () => ExtensionRequest.countDocuments({ status: 'pending' }),
+  link: { resource: 'extension-requests', filter: { status: 'pending' } },
+  attention: true, // wyróżniony kafelek, gdy liczba > 0
+});
+```
+
+## Bezpieczeństwo
+
+- **Sesje.** Sesja to losowy token w ciasteczku `HttpOnly; SameSite=Strict` (z `Secure` za HTTPS). W bazie zapisywany jest tylko jego skrót. Wygasa po 12 godzinach (`sessionHours`).
+- **Hasła.** Hasła są haszowane algorytmem scrypt. Na jeden e-mail i adres przypada 10 prób logowania na 15 minut. Zmiana hasła wylogowuje inne urządzenia.
+- **CSRF.** Każde żądanie zmieniające dane musi mieć nagłówek `X-Smtailor-Admin: 1`. Panel z admin-kit wysyła go sam.
+- **Dziennik.** Każda zmiana, akcja i logowanie trafia do dziennika (kolekcja `smtailor_audit`). Retencję ustawia `auditRetentionDays`.
+- **Kolekcje.** app-kit tworzy w bazie aplikacji kolekcje `smtailor_admins`, `smtailor_sessions`, `smtailor_audit` i `smtailor_settings`.
+
+## API (kontrakt `smtailor.admin/1`)
+
+| Metoda i adres                                    | Co robi                                     |
+| ------------------------------------------------- | ------------------------------------------- |
+| `GET /capabilities`                               | wersja kontraktu, nazwa aplikacji           |
+| `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/password` | logowanie |
+| `GET /admin/_manifest`                            | opis panelu dla zalogowanej osoby           |
+| `GET /admin/:zasób`                               | lista: `q`, `filter[pole]`, `filter[pole][gte]`, `sort`, `page`, `pageSize`, `view=trash` |
+| `POST /admin/:zasób`                              | dodanie                                     |
+| `GET` / `PATCH` / `DELETE /admin/:zasób/:id`      | szczegóły, edycja, usunięcie (do kosza)     |
+| `POST /admin/:zasób/:id/actions/:akcja`           | akcja na rekordzie                          |
+| `POST /admin/:zasób/_actions/:akcja`              | akcja zbiorcza (`ids`) albo globalna        |
+| `GET /admin/:zasób/_lookup`                       | wybór rekordu dla pola `ref`                |
+| `GET /admin/_settings`, `PATCH /admin/_settings/:grupa` | ustawienia                            |
+| `GET /admin/_metrics`, `GET /admin/_audit`        | liczby, dziennik zmian                      |
+
+Błędy mają postać `{ error: { code, message, fields? } }`. Komunikaty są po polsku i można je pokazać osobie.
+
+## Licencja
+
+MIT

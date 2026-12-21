@@ -1,0 +1,92 @@
+import type { Connection, Model, Mongoose } from 'mongoose';
+
+/** Kolekcje app-kit w bazie projektu. Nazwy z przedrostkiem `smtailor_`, żeby nie mieszały się z danymi aplikacji. */
+export interface InternalModels {
+  Admin: Model<any>;
+  Session: Model<any>;
+  Audit: Model<any>;
+  Setting: Model<any>;
+}
+
+export function internalModels(mongoose: Mongoose, connection: Connection, options: { auditRetentionDays?: number } = {}): InternalModels {
+  // Typy Mongoose dla schematów są bardzo ciężkie; tu wystarczy `any`.
+  const Schema: any = (mongoose as any).Schema;
+  const existing = connection.models as Record<string, Model<any>>;
+
+  const model = (name: string, schema: any, collection: string): Model<any> =>
+    existing[name] || connection.model(name, schema, collection);
+
+  const adminSchema = new Schema(
+    {
+      email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+      name: { type: String, required: true, trim: true },
+      level: { type: String, enum: ['view', 'edit', 'owner'], default: 'edit' },
+      passwordHash: { type: String, required: true, select: false },
+      mustChangePassword: { type: Boolean, default: true },
+      disabled: { type: Boolean, default: false },
+      createdAt: { type: Date, default: Date.now },
+      lastLoginAt: { type: Date, default: null },
+    },
+    { versionKey: false },
+  );
+
+  const sessionSchema = new Schema(
+    {
+      tokenHash: { type: String, required: true, unique: true },
+      adminId: { type: Schema.Types.ObjectId, required: true, index: true },
+      createdAt: { type: Date, default: Date.now },
+      expiresAt: { type: Date, required: true },
+      ip: String,
+      userAgent: String,
+    },
+    { versionKey: false },
+  );
+  sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+  const auditSchema = new Schema(
+    {
+      at: { type: Date, default: Date.now },
+      actor: {
+        id: String,
+        name: String,
+        email: String,
+        via: String,
+      },
+      resource: String,
+      recordId: String,
+      recordTitle: String,
+      op: String,
+      changes: [
+        {
+          _id: false,
+          field: String,
+          label: String,
+          before: Schema.Types.Mixed,
+          after: Schema.Types.Mixed,
+        },
+      ],
+      message: String,
+    },
+    { versionKey: false },
+  );
+  auditSchema.index({ resource: 1, recordId: 1, at: -1 });
+  if (options.auditRetentionDays) auditSchema.index({ at: -1 }, { expireAfterSeconds: options.auditRetentionDays * 86400 });
+  else auditSchema.index({ at: -1 });
+
+  const settingSchema = new Schema(
+    {
+      _id: { type: String },
+      values: { type: Schema.Types.Mixed, default: {} },
+      updatedAt: Date,
+      updatedBy: { id: String, name: String },
+    },
+    { versionKey: false, minimize: false },
+  );
+
+  return {
+    Admin: model('SmtailorKitAdmin', adminSchema, 'smtailor_admins'),
+    Session: model('SmtailorKitSession', sessionSchema, 'smtailor_sessions'),
+    Audit: model('SmtailorKitAudit', auditSchema, 'smtailor_audit'),
+    Setting: model('SmtailorKitSetting', settingSchema, 'smtailor_settings'),
+  };
+}
