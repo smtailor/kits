@@ -12,7 +12,8 @@ import { DEFAULT_LEVELS, normalizeResource, type NormalizedResource, type Resour
 import { buildRouter } from './router';
 import { SettingsStore, type SettingsDef } from './settings';
 import { allowed, type Actor, type Ctx, type Level, type Logger } from './types';
-import { platformEnv } from './env';
+import { describeEnv, platformEnv, type EnvSpecMap, type EnvValues } from './env';
+import { SmtailorPasses, safeSmtailorUrl, type SmtailorOptions } from './smtailor';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const KIT_VERSION: string = require('../package.json').version;
@@ -33,7 +34,14 @@ export interface KitOptions {
   express?: any;
   /** Konta panelu w aplikacji (logowanie e-mailem i hasłem). Domyślnie włączone. */
   accounts?: boolean;
-  /** Własne logowanie (np. token SMTailor w etapie 2, testy). Zwraca osobę albo `null`. */
+  /**
+   * Wejście z SMTailor (przepustki podpisane przez platformę). Domyślnie włączone, gdy są
+   * ustawione SMTAILOR_API_URL i SMTAILOR_PROJECT_ID. `false` wyłącza.
+   */
+  smtailor?: false | SmtailorOptions;
+  /** Opis zmiennych projektu (wynik `defineEnv`) do formularza „Zmienne i klucze” w SMTailor. Bez wartości. */
+  env?: EnvSpecMap | EnvValues<any>;
+  /** Własne logowanie (np. testy). Zwraca osobę albo `null`. */
   authenticate?: (req: Request) => Actor | null | Promise<Actor | null>;
   /** Ile godzin trwa sesja panelu. Domyślnie 12. */
   sessionHours?: number;
@@ -49,6 +57,7 @@ export interface KitInternals {
   settings: SettingsStore;
   metrics: Metrics;
   auth: LocalAuth | null;
+  passes: SmtailorPasses | null;
   service: ResourceService;
   resources: Map<string, NormalizedResource>;
 }
@@ -77,6 +86,7 @@ export class Kit {
   private readonly settingsStore: SettingsStore;
   private readonly metrics: Metrics;
   private readonly auth: LocalAuth | null;
+  private readonly passes: SmtailorPasses | null;
   private readonly resourceDefs = new Map<string, ResourceDef>();
   private readonly resources = new Map<string, NormalizedResource>();
   private readonly problems: string[] = [];
@@ -98,6 +108,20 @@ export class Kit {
     this.audit = new AuditLog(this.models);
     this.settingsStore = new SettingsStore(() => this.models, () => this.audit);
     this.auth = this.options.accounts ? new LocalAuth(() => this.models, () => this.audit, this.options.sessionHours!) : null;
+    this.passes = this.createPasses();
+  }
+
+  private createPasses(): SmtailorPasses | null {
+    if (this.options.smtailor === false) return null;
+    const platform = platformEnv();
+    const config = this.options.smtailor ?? (platform.apiUrl && platform.projectId ? { apiUrl: platform.apiUrl, projectId: platform.projectId } : null);
+    if (!config) return null;
+    if (!config.projectId || !safeSmtailorUrl(config.apiUrl)) {
+      this.logger.warn('[smtailor] ⚠ wejście z SMTailor wyłączone: adres SMTailor musi być https (albo http na localhost) i potrzebny jest identyfikator projektu.');
+      return null;
+    }
+    if (!this.options.project) this.options.project = config.projectId;
+    return new SmtailorPasses(config, this.logger);
   }
 
   private assertOpen(what: string) {
@@ -192,6 +216,7 @@ export class Kit {
       settings: this.settingsStore,
       metrics: this.metrics,
       auth: this.auth,
+      passes: this.passes,
       service: this.service!,
       resources: this.resources,
     };
@@ -203,8 +228,13 @@ export class Kit {
       kit: { name: '@smtailor/app-kit', version: KIT_VERSION },
       app: { name: this.options.name ?? 'Aplikacja' },
       project: this.options.project ?? null,
-      auth: { accounts: Boolean(this.auth), smtailor: false },
+      auth: { accounts: Boolean(this.auth), smtailor: Boolean(this.passes) },
     };
+  }
+
+  /** Opis zmiennych projektu (nazwy, opisy, kto uzupełnia) bez wartości; `null`, gdy projekt go nie podał. */
+  envDescription() {
+    return this.options.env ? describeEnv(this.options.env) : null;
   }
 
   /** Opis panelu dla zalogowanej osoby: zakładki, pola, filtry, akcje, ustawienia, liczby. */

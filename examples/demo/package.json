@@ -6,7 +6,7 @@
   "main": "app.js",
   "scripts": {
     "start": "node server.js",
-    "test:e2e": "node --test e2e.test.mjs"
+    "test:e2e": "node --test --test-concurrency=1 e2e.test.mjs e2e-embedded.test.mjs"
   },
   "dependencies": {
     "@smtailor/admin-kit": "*",

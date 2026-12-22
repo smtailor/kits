@@ -10,6 +10,7 @@ import { ListPage } from './pages/list';
 import { CreatePage, RecordPage } from './pages/record';
 import { SettingsPage } from './pages/settings';
 import { Link, navigate, setBase, useLocation } from './router';
+import type { HostBridge } from './embedded';
 import type { Capabilities, Manifest, PanelConfig } from './types';
 
 type Phase =
@@ -21,8 +22,10 @@ type Phase =
 
 const SUPPORTED_CONTRACT = 'smtailor.admin/1';
 
-export function App({ config }: { config: PanelConfig }) {
-  const api = useMemo(() => createApi(config.api), [config.api]);
+const NO_ACCESS = 'Brak dostępu do tej aplikacji. Odśwież stronę albo poproś właściciela firmy o dostęp.';
+
+export function App({ config, host }: { config: PanelConfig; host?: HostBridge }) {
+  const api = useMemo(() => createApi(config.api, host ? { token: host.token } : {}), [config.api, host]);
   useMemo(() => setBase(config.base), [config.base]);
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
   const { toasts, notify, dismiss } = useToasts();
@@ -32,6 +35,7 @@ export function App({ config }: { config: PanelConfig }) {
     try {
       capabilities = await api.capabilities();
     } catch (error) {
+      if (host && error instanceof ApiError && error.status === 401) host.unauthorized();
       setPhase({ name: 'error', message: error instanceof Error ? error.message : 'Nie udało się połączyć z aplikacją.' });
       return;
     }
@@ -48,11 +52,14 @@ export function App({ config }: { config: PanelConfig }) {
       const manifest = await api.manifest();
       setPhase({ name: 'ready', capabilities, manifest });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) setPhase({ name: 'login', capabilities });
+      if (host && error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        if (error.status === 401) host.unauthorized();
+        setPhase({ name: 'error', message: error.message || NO_ACCESS });
+      } else if (error instanceof ApiError && error.status === 401) setPhase({ name: 'login', capabilities });
       else if (error instanceof ApiError && error.code === 'PASSWORD_CHANGE_REQUIRED') setPhase({ name: 'password', capabilities });
       else setPhase({ name: 'error', message: error instanceof Error ? error.message : 'Nie udało się wczytać panelu.' });
     }
-  }, [api]);
+  }, [api, host]);
 
   useEffect(() => {
     void boot();
@@ -63,6 +70,10 @@ export function App({ config }: { config: PanelConfig }) {
       api.onError((error) => {
         setPhase((current) => {
           if (current.name !== 'ready') return current;
+          if (error.status === 401 && host) {
+            host.unauthorized();
+            return { name: 'error', message: error.message || NO_ACCESS };
+          }
           if (error.status === 401) {
             notify('Sesja wygasła. Zaloguj się ponownie.', 'info');
             return { name: 'login', capabilities: current.capabilities };
@@ -71,7 +82,7 @@ export function App({ config }: { config: PanelConfig }) {
           return current;
         });
       }),
-    [api, notify],
+    [api, notify, host],
   );
 
   const appName = phase.name === 'ready' ? phase.manifest.app.name : 'capabilities' in phase ? phase.capabilities.app.name : config.title;
@@ -121,7 +132,7 @@ export function App({ config }: { config: PanelConfig }) {
   } else {
     content = (
       <PanelProvider value={{ api, manifest: phase.manifest, reloadManifest, notify, logout }}>
-        <Shell manifest={phase.manifest} onLogout={logout} />
+        <Shell manifest={phase.manifest} onLogout={host ? undefined : logout} />
       </PanelProvider>
     );
   }
@@ -134,7 +145,7 @@ export function App({ config }: { config: PanelConfig }) {
   );
 }
 
-function Shell({ manifest, onLogout }: { manifest: Manifest; onLogout: () => void }) {
+function Shell({ manifest, onLogout }: { manifest: Manifest; onLogout?: () => void }) {
   const { path } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => setMenuOpen(false), [path]);
@@ -158,7 +169,7 @@ function Shell({ manifest, onLogout }: { manifest: Manifest; onLogout: () => voi
   );
 
   return (
-    <div className={`shell${menuOpen ? ' menu-open' : ''}`}>
+    <div className={`shell${menuOpen ? ' menu-open' : ''}${onLogout ? '' : ' embedded'}`}>
       <header className="mobile-bar">
         <button type="button" className="icon-button" onClick={() => setMenuOpen((o) => !o)} aria-label="Menu" aria-expanded={menuOpen}>
           <Icon name="menu" />
@@ -204,9 +215,11 @@ function Shell({ manifest, onLogout }: { manifest: Manifest; onLogout: () => voi
                 <Icon name="user" />
               </Link>
             ) : null}
-            <button type="button" className="icon-button" onClick={onLogout} aria-label="Wyloguj" title="Wyloguj">
-              <Icon name="logout" />
-            </button>
+            {onLogout ? (
+              <button type="button" className="icon-button" onClick={onLogout} aria-label="Wyloguj" title="Wyloguj">
+                <Icon name="logout" />
+              </button>
+            ) : null}
           </div>
         </div>
       </aside>

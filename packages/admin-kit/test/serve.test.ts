@@ -1,12 +1,12 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import express from 'express';
-import { serveAdmin } from '../src/server';
+import { exportPanel, serveAdmin } from '../src/server';
 
 let server: Server;
 let url: string;
@@ -78,4 +78,17 @@ test('niebezpieczny adres bazowy jest odrzucany', async () => {
 
 test('brak zbudowanego panelu zgłasza czytelny błąd przy starcie', () => {
   assert.throws(() => serveAdmin({ root: join(root, 'nie-ma') }), /Brak zbudowanego panelu .*npm run build/);
+});
+
+test('exportPanel: kopia panelu z konfiguracją do osadzenia (np. w SMTailor)', () => {
+  const target = mkdtempSync(join(tmpdir(), 'admin-kit-export-'));
+  exportPanel(join(target, 'admin-kit'), { base: '/admin-kit/', title: 'Aplikacja', embedded: true, root });
+  const html = readFileSync(join(target, 'admin-kit', 'index.html'), 'utf8');
+  assert.match(html, /<base href="\/admin-kit\/">/);
+  const meta = /<meta name="smtailor-admin" content="([^"]+)">/.exec(html);
+  assert.ok(meta);
+  const config = JSON.parse(meta[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+  assert.deepEqual(config, { api: '', base: '/admin-kit', title: 'Aplikacja', embedded: true });
+  assert.ok(existsSync(join(target, 'admin-kit', 'assets', 'app-abc.js')));
+  assert.throws(() => exportPanel(join(target, 'x'), { base: '/x" onload="', root }), /podaj ścieżkę/);
 });

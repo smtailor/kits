@@ -3,6 +3,7 @@ import { KitError, forbidden, unauthenticated } from './errors';
 import type { Kit } from './kit';
 import type { Actor, Ctx } from './types';
 import { levelRank } from './types';
+import { currentEnvironment } from './env';
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 
@@ -52,7 +53,14 @@ export function buildRouter(kit: Kit): Router {
 
   const actorOf = async (req: Request): Promise<Actor> => {
     const custom = internals.options.authenticate ? await internals.options.authenticate(req) : null;
-    const actor = custom || (internals.auth ? await internals.auth.authenticate(req) : null);
+    if (custom) return custom;
+    // Zapytanie z przepustką SMTailor: bez powrotu do ciasteczka panelu, gdy przepustka jest zła.
+    const authorization = req.get('authorization');
+    if (authorization && /^bearer\s/i.test(authorization)) {
+      if (!internals.passes) throw new KitError(401, 'SMTAILOR_DISABLED', 'Ta aplikacja nie jest połączona z SMTailor.');
+      return internals.passes.verify(authorization.replace(/^bearer\s+/i, '').trim(), { method: req.method, path: req.path });
+    }
+    const actor = internals.auth ? await internals.auth.authenticate(req) : null;
     if (!actor) throw unauthenticated();
     return actor;
   };
@@ -66,6 +74,16 @@ export function buildRouter(kit: Kit): Router {
   // Publiczne
   router.get('/capabilities', wrap(async () => kit.capabilities()));
   router.get('/public/settings', wrap(async () => internals.settings.publicValues()));
+
+  // Zmienne projektu: nazwy i opisy (bez wartości) do formularza w SMTailor.
+  router.get(
+    '/env',
+    wrap(async (req) => {
+      const ctx = await ctxOf(req);
+      if (ctx.actor.via !== 'smtailor' && levelRank(ctx.level) < levelRank('owner')) throw forbidden('Opis zmiennych widzi właściciel.');
+      return { environment: currentEnvironment(), items: kit.envDescription() };
+    }),
+  );
 
   // Logowanie
   router.post(

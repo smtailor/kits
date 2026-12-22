@@ -39,8 +39,8 @@ const Request = mongoose.models.ServiceRequest || mongoose.model('ServiceRequest
   createdAt: { type: Date, default: Date.now },
 }, { collection: 'service_requests' }));
 
-function createKit() {
-  const kit = smtailor({ name: 'Flota (demo)', mongoose, express });
+function createKit(options = {}) {
+  const kit = smtailor({ name: 'Flota (demo)', mongoose, express, ...options });
 
   kit.defineResource('companies', {
     model: Company,

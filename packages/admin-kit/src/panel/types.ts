@@ -171,4 +171,11 @@ export interface PanelConfig {
   api: string;
   base: string;
   title: string;
+  /**
+   * Panel osadzony w ramce, np. w SMTailor: adres API i token podaje strona nadrzędna
+   * przez `postMessage`, a panel nie ma ekranu logowania.
+   */
+  embedded?: boolean;
+  /** Adres strony nadrzędnej, od której panel przyjmuje wiadomości. Domyślnie ta sama domena. */
+  parentOrigin?: string;
 }

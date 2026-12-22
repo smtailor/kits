@@ -13,7 +13,12 @@ export class ApiError extends Error {
 
 type Listener = (error: ApiError) => void;
 
-export function createApi(base: string) {
+export interface ApiOptions {
+  /** Token dla nagłówka `Authorization: Bearer` (panel osadzony). Bez niego panel używa ciasteczka sesji. */
+  token?: () => string | null;
+}
+
+export function createApi(base: string, options: ApiOptions = {}) {
   const root = base.replace(/\/$/, '');
   const crossOrigin = /^https?:\/\//i.test(root) && new URL(root).origin !== window.location.origin;
   const listeners = new Set<Listener>();
@@ -21,11 +26,13 @@ export function createApi(base: string) {
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     let response: Response;
     try {
+      const token = options.token?.() ?? null;
       response = await fetch(root + path, {
         method,
-        credentials: crossOrigin ? 'include' : 'same-origin',
+        credentials: options.token ? 'omit' : crossOrigin ? 'include' : 'same-origin',
         headers: {
           accept: 'application/json',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
           ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
           ...(method !== 'GET' ? { 'x-smtailor-admin': '1' } : {}),
         },

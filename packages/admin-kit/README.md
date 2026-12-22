@@ -38,6 +38,27 @@ Opcje `serveAdmin`:
 
 `serveAdmin` działa z Express, Connect i czystym `http`. Ustawia własną politykę CSP dla strony panelu (bez skryptów inline). Pliki z `assets/` mają w nazwie skrót, więc przeglądarka trzyma je w pamięci na stałe.
 
+## Panel osadzony (np. w SMTailor)
+
+Panel może działać w ramce na stronie innej aplikacji. Wtedy nie ma ekranu logowania: adres API (zwykle pośrednik, który sprawdza osobę i dokleja przepustkę dla app-kit) i token osoby podaje strona nadrzędna. `exportPanel` kopiuje gotowy panel do katalogu plików statycznych tej aplikacji:
+
+```js
+const { exportPanel } = require('@smtailor/admin-kit');
+exportPanel('public/admin-kit', { base: '/admin-kit', embedded: true });
+```
+
+Rozmowa przez `postMessage` (tylko z oknem nadrzędnym i tylko z tej samej domeny, chyba że podasz `parentOrigin`):
+
+| Kierunek | Wiadomość |
+| -------- | --------- |
+| panel → strona | `{ source: 'smtailor-admin', type: 'ready' }`: panel czeka na dane startowe |
+| strona → panel | `{ source: 'smtailor-host', type: 'init', api, token, start? }`: adres API, token (`Authorization: Bearer`), pierwsza strona panelu |
+| strona → panel | `{ source: 'smtailor-host', type: 'token', token }`: nowy token |
+| panel → strona | `{ source: 'smtailor-admin', type: 'navigate', path }`: osoba przeszła na inną stronę panelu |
+| panel → strona | `{ source: 'smtailor-admin', type: 'unauthorized' }`: serwer odrzucił token |
+
+Token jest trzymany tylko w pamięci ramki. Adres API musi być względny albo `https://` (`http://` tylko na localhost).
+
 ## Rozwój panelu
 
 ```bash

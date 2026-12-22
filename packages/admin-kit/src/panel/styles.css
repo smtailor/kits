@@ -1267,3 +1267,8 @@ input[type='checkbox'] {
   color: var(--muted);
   font-size: 13px;
 }
+
+/* Panel osadzony w ramce (np. w SMTailor): nazwę aplikacji pokazuje strona nadrzędna. */
+.shell.embedded .brand {
+  display: none;
+}

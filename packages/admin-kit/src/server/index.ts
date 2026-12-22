@@ -1,4 +1,4 @@
-import { readFileSync, statSync, createReadStream } from 'node:fs';
+import { cpSync, createReadStream, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
@@ -13,6 +13,17 @@ export interface ServeAdminOptions {
   frameAncestors?: string[];
   /** Katalog z gotowym panelem; domyślnie dołączony do paczki. */
   root?: string;
+}
+
+/** Katalog z gotowym panelem dołączonym do paczki. */
+export const panelDir = join(__dirname, '..', 'panel');
+
+interface PanelPageConfig {
+  api: string;
+  base: string;
+  title: string;
+  embedded?: boolean;
+  parentOrigin?: string;
 }
 
 type Req = IncomingMessage & { baseUrl?: string; originalUrl?: string };
@@ -39,6 +50,47 @@ function cleanBase(value: string): string {
   return /^[A-Za-z0-9/_.~-]*$/.test(trimmed) ? trimmed : '';
 }
 
+function renderIndex(template: string, config: PanelPageConfig): string {
+  return template
+    .replace(/<head>(\s*<meta charset="utf-8" \/>)?/, (head) => `${head}\n    <base href="${escapeAttr(config.base)}/">\n    <meta name="smtailor-admin" content="${escapeAttr(JSON.stringify(config))}">`)
+    .replace(/<title>[^<]*<\/title>/, `<title>${escapeAttr(config.title)}</title>`);
+}
+
+export interface ExportPanelOptions {
+  /** Ścieżka, pod którą przeglądarka zobaczy panel, np. `/admin-kit`. */
+  base: string;
+  title?: string;
+  /** Panel w ramce: adres API i token poda strona nadrzędna (np. SMTailor). */
+  embedded?: boolean;
+  /** Adres API, gdy panel nie jest osadzony. */
+  api?: string;
+  /** Domena strony nadrzędnej, gdy jest inna niż domena panelu. */
+  parentOrigin?: string;
+  /** Katalog z gotowym panelem; domyślnie dołączony do paczki. */
+  root?: string;
+}
+
+/**
+ * Kopiuje gotowy panel do katalogu plików statycznych innej aplikacji (np. `public/admin-kit`)
+ * z wpisaną konfiguracją. Tak SMTailor osadza panele aplikacji u siebie.
+ */
+export function exportPanel(targetDir: string, options: ExportPanelOptions): void {
+  const base = cleanBase(options.base);
+  if (!base) throw new Error('[smtailor] exportPanel: podaj ścieżkę panelu, np. /admin-kit.');
+  const source = options.root ?? panelDir;
+  const template = readFileSync(join(source, 'index.html'), 'utf8');
+  mkdirSync(targetDir, { recursive: true });
+  cpSync(source, targetDir, { recursive: true });
+  const config: PanelPageConfig = {
+    api: options.embedded ? '' : (options.api ?? '/smtailor').replace(/\/$/, ''),
+    base,
+    title: options.title ?? 'Panel',
+    ...(options.embedded ? { embedded: true } : {}),
+    ...(options.parentOrigin ? { parentOrigin: options.parentOrigin } : {}),
+  };
+  writeFileSync(join(targetDir, 'index.html'), renderIndex(template, config));
+}
+
 function originOf(url: string): string | null {
   try {
     return /^https?:\/\//i.test(url) ? new URL(url).origin : null;
@@ -57,7 +109,7 @@ function originOf(url: string): string | null {
  * ```
  */
 export function serveAdmin(options: ServeAdminOptions = {}) {
-  const root = options.root ?? join(__dirname, '..', 'panel');
+  const root = options.root ?? panelDir;
   const api = (options.api ?? '/smtailor').replace(/\/$/, '');
   let template: string | null = null;
 
@@ -90,10 +142,7 @@ export function serveAdmin(options: ServeAdminOptions = {}) {
 
   const sendIndex = (req: Req, res: ServerResponse) => {
     const base = cleanBase(options.base ?? req.baseUrl ?? '');
-    const config = { api, base, title: options.title ?? 'Panel' };
-    const html = loadTemplate()
-      .replace(/<head>(\s*<meta charset="utf-8" \/>)?/, (head) => `${head}\n    <base href="${escapeAttr(base)}/">\n    <meta name="smtailor-admin" content="${escapeAttr(JSON.stringify(config))}">`)
-      .replace(/<title>[^<]*<\/title>/, `<title>${escapeAttr(config.title)}</title>`);
+    const html = renderIndex(loadTemplate(), { api, base, title: options.title ?? 'Panel' });
     res.statusCode = 200;
     res.setHeader('Content-Type', TYPES['.html']);
     res.setHeader('Cache-Control', 'no-cache');

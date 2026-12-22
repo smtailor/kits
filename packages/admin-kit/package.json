@@ -1,6 +1,6 @@
 {
   "name": "@smtailor/admin-kit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Panel administracyjny SMTailor rysowany z opisu udostępnianego przez @smtailor/app-kit.",
   "license": "MIT",
   "author": "SMTailor",

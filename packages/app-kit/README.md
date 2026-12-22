@@ -197,11 +197,31 @@ kit.defineMetric('prosby', {
 });
 ```
 
+## Wejście z SMTailor
+
+Gdy aplikacja działa w SMTailor, osoby z zespołu biznesu wchodzą do panelu przez SMTailor, bez osobnych kont. SMTailor sprawdza uprawnienia osoby i dokleja do każdego zapytania przepustkę: token ważny około minuty, podpisany kluczem Ed25519 platformy, wystawiony na jedno konkretne zapytanie (metoda i ścieżka). Aplikacja sprawdza podpis kluczem publicznym pobranym z SMTailor i nie zna żadnego sekretu platformy.
+
+Wejście włącza się samo, gdy SMTailor ustawi zmienne `SMTAILOR_API_URL` i `SMTAILOR_PROJECT_ID`. Projekt ich nie deklaruje w `src/env.js`. Żeby SMTailor mógł pokazać formularz „Zmienne i klucze”, przekaż opis zmiennych:
+
+```js
+// src/kit.js
+const { smtailor } = require('@smtailor/app-kit');
+const env = require('./env');
+
+module.exports = smtailor({ name: 'eKomis', env });
+```
+
+- W dzienniku zmian wpis wygląda jak „Anna Nowak (SMTailor)”.
+- Poziom osoby (`view`, `edit`, `owner`) wynika z jej roli w zespole biznesu w SMTailor.
+- Konta panelu w aplikacji działają dalej. Zła przepustka nigdy nie przechodzi na ciasteczko panelu.
+- `smtailor: false` wyłącza wejście. Do testów: `smtailor: { apiUrl, projectId }`.
+
 ## Bezpieczeństwo
 
 - **Sesje.** Sesja to losowy token w ciasteczku `HttpOnly; SameSite=Strict` (z `Secure` za HTTPS). W bazie zapisywany jest tylko jego skrót. Wygasa po 12 godzinach (`sessionHours`).
 - **Hasła.** Hasła są haszowane algorytmem scrypt. Na jeden e-mail i adres przypada 10 prób logowania na 15 minut. Zmiana hasła wylogowuje inne urządzenia.
 - **CSRF.** Każde żądanie zmieniające dane musi mieć nagłówek `X-Smtailor-Admin: 1`. Panel z admin-kit wysyła go sam.
+- **Przepustki SMTailor.** Podpis Ed25519, odbiorca = projekt, ważność najwyżej 5 minut, metoda i ścieżka zapytania w treści. Klucze publiczne są pobierane z `SMTAILOR_API_URL` tylko przez HTTPS (HTTP wyłącznie na localhost) i trzymane w pamięci 10 minut.
 - **Dziennik.** Każda zmiana, akcja i logowanie trafia do dziennika (kolekcja `smtailor_audit`). Retencję ustawia `auditRetentionDays`.
 - **Kolekcje.** app-kit tworzy w bazie aplikacji kolekcje `smtailor_admins`, `smtailor_sessions`, `smtailor_audit` i `smtailor_settings`.
 
@@ -209,7 +229,8 @@ kit.defineMetric('prosby', {
 
 | Metoda i adres                                    | Co robi                                     |
 | ------------------------------------------------- | ------------------------------------------- |
-| `GET /capabilities`                               | wersja kontraktu, nazwa aplikacji           |
+| `GET /capabilities`                               | wersja kontraktu, nazwa aplikacji, czy działa wejście z SMTailor |
+| `GET /env`                                        | opis zmiennych bez wartości (dla SMTailor i właściciela) |
 | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/password` | logowanie |
 | `GET /admin/_manifest`                            | opis panelu dla zalogowanej osoby           |
 | `GET /admin/:zasób`                               | lista: `q`, `filter[pole]`, `filter[pole][gte]`, `sort`, `page`, `pageSize`, `view=trash` |

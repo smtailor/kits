@@ -55,7 +55,7 @@ export function AuditItem({ entry, compact, showWhere = true }: { entry: AuditEn
         <span className="audit-op">{opLabel(entry, manifest)}</span>
         {showWhere ? <span className="audit-where">{where(entry, manifest)}</span> : null}
         <span className="audit-meta">
-          {entry.actor.name} · <time dateTime={entry.at} title={formatDateTime(entry.at)}>{relativeTime(entry.at)}</time>
+          {entry.actor.name}{entry.actor.via === 'smtailor' ? ' (SMTailor)' : ''} · <time dateTime={entry.at} title={formatDateTime(entry.at)}>{relativeTime(entry.at)}</time>
         </span>
         {compact && hasDetails ? (
           <button type="button" className="link-button" onClick={() => setOpen((o) => !o)} aria-expanded={open}>

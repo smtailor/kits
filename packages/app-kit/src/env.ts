@@ -103,7 +103,7 @@ export function list(opts: Opts<string[]> & { separator?: string } = {}): EnvVar
   return spec('list', (raw) => raw.split(separator).map((s) => s.trim()).filter(Boolean), opts);
 }
 
-type EnvSpecMap = Record<string, EnvVarSpec<any>>;
+export type EnvSpecMap = Record<string, EnvVarSpec<any>>;
 
 type ValueOf<S> = S extends EnvVarSpec<infer T>
   ? S extends { optional: true }
