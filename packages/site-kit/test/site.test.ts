@@ -1,0 +1,167 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { defineScreen, defineSection, defineSite, defineTheme, field, fill, KIT_VERSION, lines, originAllowed, paragraphs, safeHref, SiteDefinitionError } from '../src/index.js';
+
+const Text = () => null;
+
+const text = defineSection({
+  type: 'text',
+  label: 'Tekst',
+  fields: {
+    title: field.text('Tytuł', { default: 'Witaj' }),
+    body: field.textarea('Treść', { default: 'A\n\nB' }),
+    tone: field.select('Tło', [['plain', 'Zwykłe'], ['soft', 'Delikatne']], { group: 'layout' }),
+    button: field.link('Przycisk', { default: { label: 'Kontakt', href: '/kontakt' } }),
+    files: field.list('Pliki', {
+      itemLabel: 'Plik',
+      titleKey: 'name',
+      fields: { name: field.text('Nazwa', { default: 'Plik' }), url: field.href('Adres') },
+      default: [{ name: 'Umowa', url: '/umowa.pdf' }],
+    }),
+  },
+  render: Text,
+});
+
+const login = defineScreen({ type: 'login', label: 'Logowanie', fields: { title: field.text('Tytuł', { default: 'Witaj ponownie' }), remember: field.toggle('Pokaż „Zapamiętaj mnie”', { default: true }) } });
+
+const theme = defineTheme({
+  fields: { accent: field.color('Kolor główny', { default: '#222222' }), logo: field.image('Logo', { default: { url: '/logo.png', alt: 'Logo' } }) },
+  css: (v) => ({ '--accent': v.accent, '--bad': 'red;}', nope: 'x', '--empty': '' }),
+});
+
+const site = defineSite({
+  name: 'Test',
+  theme,
+  sections: [text],
+  screens: [login],
+  pages: [
+    { id: 'start', path: '/', title: 'Start', sections: [{ type: 'text' }, { type: 'text', data: { title: 'Drugi' } }] },
+    { id: 'login', path: '/login', title: 'Logowanie', screen: 'login' },
+    { id: 'record', path: '/rekord/:id', title: 'Rekord', screen: 'login', previewPath: '/rekord/1' },
+  ],
+});
+
+test('wersja w kodzie zgadza się z package.json', () => {
+  assert.equal(KIT_VERSION, JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
+});
+
+test('treść domyślna z pól i z sekcji strony', () => {
+  const content = site.resolve(null);
+  assert.equal(content.theme.accent, '#222222');
+  assert.deepEqual(content.theme.logo, { url: '/logo.png', alt: 'Logo' });
+  assert.equal(content.screens.login.title, 'Witaj ponownie');
+  assert.equal(content.screens.login.remember, true);
+  const sections = content.pages.start.sections;
+  assert.deepEqual(sections.map((s) => s.id), ['text-1', 'text-2']);
+  assert.equal(sections[1].data.title, 'Drugi');
+  assert.equal(sections[0].data.tone, 'plain');
+  assert.deepEqual(sections[0].data.files, [{ id: 'i1', name: 'Umowa', url: '/umowa.pdf' }]);
+  assert.equal(content.pages.login, undefined);
+});
+
+test('zapisana treść: typy pól, bezpieczne adresy, nieznane sekcje pominięte', () => {
+  const content = site.resolve({
+    theme: { accent: 'red', logo: { url: 'javascript:alert(1)', alt: 'x' } },
+    screens: { login: { title: 'Zaloguj', remember: 'tak', extra: 1 } },
+    pages: {
+      start: {
+        sections: [
+          { id: 'a', type: 'text', data: { title: 5, tone: 'soft', button: { label: 'Idź', href: 'javascript:alert(1)', bg: '#FF0000' }, files: [{ id: 'f', name: 'X', url: 'https://example.com/x.pdf' }, { id: 'f', name: 'Y' }] } },
+          { id: 'a', type: 'text', hidden: true },
+          { id: 'b', type: 'unknown' },
+          'zły wpis',
+        ],
+      },
+    },
+  });
+  assert.equal(content.theme.accent, '');
+  assert.equal(content.theme.logo.url, '');
+  assert.equal(content.screens.login.title, 'Zaloguj');
+  assert.equal(content.screens.login.remember, true);
+  assert.equal('extra' in content.screens.login, false);
+  const [first, second] = content.pages.start.sections;
+  assert.equal(content.pages.start.sections.length, 2);
+  assert.equal(first.data.title, 'Witaj');
+  assert.equal(first.data.tone, 'soft');
+  assert.deepEqual(first.data.button, { label: 'Idź', href: '', bg: '#ff0000' });
+  assert.deepEqual(first.data.files.map((f: any) => f.id), ['f', 'fx']);
+  assert.equal(first.data.files[1].url, '');
+  assert.equal(second.id, 'ax');
+  assert.equal(second.hidden, true);
+});
+
+test('pusta lista sekcji zostaje pusta (klient usunął wszystkie)', () => {
+  assert.deepEqual(site.resolve({ pages: { start: { sections: [] } } }).pages.start.sections, []);
+});
+
+test('opis dla SMTailor', () => {
+  const manifest = site.manifest();
+  assert.equal(manifest.contract, 'smtailor.site/1');
+  assert.equal(manifest.sections[0].fields.find((f) => f.key === 'files')?.itemDefaults?.name, 'Plik');
+  assert.equal(manifest.sections[0].fields.find((f) => f.key === 'tone')?.group, 'layout');
+  assert.deepEqual(manifest.pages.map((p) => [p.id, p.kind, p.previewPath]), [
+    ['start', 'sections', '/'],
+    ['login', 'screen', '/login'],
+    ['record', 'screen', '/rekord/1'],
+  ]);
+  assert.equal(manifest.pages[0].sections?.length, 2);
+  assert.deepEqual(manifest.screens[0].defaults, { title: 'Witaj ponownie', remember: true });
+  assert.doesNotThrow(() => JSON.stringify(manifest));
+});
+
+test('strona dla adresu', () => {
+  assert.equal(site.pageForPath('/')?.id, 'start');
+  assert.equal(site.pageForPath('/login/')?.id, 'login');
+  assert.equal(site.pageForPath('/login?x=1')?.id, 'login');
+  assert.equal(site.pageForPath('/rekord/abc')?.id, 'record');
+  assert.equal(site.pageForPath('/inne'), undefined);
+});
+
+test('zmienne CSS bez wstrzyknięć', () => {
+  assert.deepEqual(site.css(site.resolve(null).theme), { '--accent': '#222222', '--bad': 'red' });
+});
+
+test('błędy opisu strony są zebrane', () => {
+  assert.throws(
+    () =>
+      defineSite({
+        name: '',
+        sections: [defineSection({ type: 'Zła', label: '', fields: {}, render: Text }), { ...text, fields: { '1x': field.text('A'), s: field.select('B', ['a'], { default: 'z' }) } }],
+        screens: [],
+        pages: [
+          { id: 'a', path: 'bez-ukosnika', title: 'A', sections: [{ type: 'brak' }] },
+          { id: 'b', path: '/b', title: 'B', screen: 'brak' },
+          { id: 'c', path: '/c/:id', title: 'C', sections: [] },
+        ],
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof SiteDefinitionError);
+      const text = error.problems.join('\n');
+      for (const part of ['name:', 'sections.Zła', 'sections.text.1x', 'sections.text.s: wartości domyślnej', 'pages.a: path', 'pages.a: nie ma sekcji „brak”', 'pages.b: nie ma ekranu', 'pages.c: adres z :fragmentem']) {
+        assert.ok(text.includes(part), `brak problemu: ${part}\n${text}`);
+      }
+      return true;
+    },
+  );
+});
+
+test('adresy edytora do podglądu', () => {
+  const patterns = ['https://smtailor.com', 'https://*.smtailor.com', 'http://localhost:*'];
+  assert.ok(originAllowed('https://smtailor.com', patterns));
+  assert.ok(originAllowed('https://app.smtailor.com', patterns));
+  assert.ok(originAllowed('http://localhost:8081', patterns));
+  assert.ok(!originAllowed('https://smtailor.com.evil.pl', patterns));
+  assert.ok(!originAllowed('https://evilsmtailor.com', patterns));
+  assert.ok(!originAllowed('http://smtailor.com', patterns));
+  assert.ok(!originAllowed('null', patterns));
+});
+
+test('pomocnicze: fill, paragraphs, lines, safeHref', () => {
+  assert.equal(fill('Dzień dobry, {name}{x}!', { name: 'Anna' }), 'Dzień dobry, Anna!');
+  assert.deepEqual(paragraphs('A\n\n  \nB\nC\n\n'), ['A', 'B\nC']);
+  assert.deepEqual(lines(' a \n\nb'), ['a', 'b']);
+  assert.equal(safeHref('//evil.pl'), '');
+  assert.equal(safeHref('mailto:a@b.pl'), 'mailto:a@b.pl');
+  assert.equal(safeHref(' /kontakt '), '/kontakt');
+});

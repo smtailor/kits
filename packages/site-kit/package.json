@@ -1,0 +1,59 @@
+{
+  "name": "@smtailor/site-kit",
+  "version": "0.3.0",
+  "description": "Front aplikacji w SMTailor: sekcje i ekrany z polami do edycji, wygląd (kolory, czcionki, logo) i podgląd na żywo w edytorze SMTailor.",
+  "license": "MIT",
+  "author": "SMTailor",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/smtailor/kits.git",
+    "directory": "packages/site-kit"
+  },
+  "homepage": "https://github.com/smtailor/kits/tree/main/packages/site-kit#readme",
+  "keywords": [
+    "smtailor",
+    "site",
+    "cms",
+    "react"
+  ],
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test test/*.test.ts test/*.test.tsx",
+    "prepublishOnly": "npm run build"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}

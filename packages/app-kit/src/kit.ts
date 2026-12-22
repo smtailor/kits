@@ -14,6 +14,7 @@ import { SettingsStore, type SettingsDef } from './settings';
 import { allowed, type Actor, type Ctx, type Level, type Logger } from './types';
 import { describeEnv, platformEnv, type EnvSpecMap, type EnvValues } from './env';
 import { SmtailorPasses, safeSmtailorUrl, type SmtailorOptions } from './smtailor';
+import { SITE_CONTRACT, SiteStore, type SiteOptions } from './site';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const KIT_VERSION: string = require('../package.json').version;
@@ -45,6 +46,11 @@ export interface KitOptions {
   authenticate?: (req: Request) => Actor | null | Promise<Actor | null>;
   /** Ile godzin trwa sesja panelu. Domyślnie 12. */
   sessionHours?: number;
+  /**
+   * Treść strony z site-kit: szkic edytowany w SMTailor, publikacja i `GET /site` dla frontu.
+   * `true` albo opcje (np. `{ publish: 'owner' }`). Domyślnie wyłączone.
+   */
+  site?: boolean | SiteOptions;
   /** Po ilu dniach usuwać wpisy dziennika zmian. Domyślnie nigdy. */
   auditRetentionDays?: number;
   logger?: Logger;
@@ -60,6 +66,7 @@ export interface KitInternals {
   passes: SmtailorPasses | null;
   service: ResourceService;
   resources: Map<string, NormalizedResource>;
+  site: SiteStore | null;
 }
 
 /**
@@ -87,6 +94,7 @@ export class Kit {
   private readonly metrics: Metrics;
   private readonly auth: LocalAuth | null;
   private readonly passes: SmtailorPasses | null;
+  private readonly site: SiteStore | null;
   private readonly resourceDefs = new Map<string, ResourceDef>();
   private readonly resources = new Map<string, NormalizedResource>();
   private readonly problems: string[] = [];
@@ -109,6 +117,7 @@ export class Kit {
     this.settingsStore = new SettingsStore(() => this.models, () => this.audit);
     this.auth = this.options.accounts ? new LocalAuth(() => this.models, () => this.audit, this.options.sessionHours!) : null;
     this.passes = this.createPasses();
+    this.site = options.site ? new SiteStore(() => this.models, () => this.audit, options.site === true ? {} : options.site) : null;
   }
 
   private createPasses(): SmtailorPasses | null {
@@ -219,6 +228,7 @@ export class Kit {
       passes: this.passes,
       service: this.service!,
       resources: this.resources,
+      site: this.site,
     };
   }
 
@@ -229,6 +239,7 @@ export class Kit {
       app: { name: this.options.name ?? 'Aplikacja' },
       project: this.options.project ?? null,
       auth: { accounts: Boolean(this.auth), smtailor: Boolean(this.passes) },
+      ...(this.site ? { site: { contract: SITE_CONTRACT } } : {}),
     };
   }
 

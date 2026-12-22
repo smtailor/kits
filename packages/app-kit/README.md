@@ -247,3 +247,18 @@ Błędy mają postać `{ error: { code, message, fields? } }`. Komunikaty są po
 ## Licencja
 
 MIT
+
+## Strona (site-kit)
+
+`smtailor({ site: true })` włącza przechowywanie treści strony zbudowanej na `@smtailor/site-kit`:
+
+| Adres | Kto | Co |
+|---|---|---|
+| `GET /smtailor/site` | każdy (CORS `*`) | treść opublikowana: `{ contract, content, version, publishedAt }` |
+| `GET /smtailor/admin/_site` | podgląd | szkic, wersja opublikowana, `revision`, `dirty`, `canEdit`, `canPublish` |
+| `PUT /smtailor/admin/_site/draft` | edycja | zapis szkicu `{ content, revision }` (zła `revision` → 409 `SITE_CONFLICT`) |
+| `POST /smtailor/admin/_site/publish` | edycja (albo `site: { publish: 'owner' }`) | szkic staje się treścią strony |
+| `POST /smtailor/admin/_site/discard` | edycja | powrót szkicu do treści opublikowanej |
+
+Treść leży w kolekcji `smtailor_site`. Publikacja i odrzucenie zmian trafiają do dziennika zmian (`_site`).
+Szkic to JSON do 512 KB; typy pól sprawdza site-kit przy wyświetlaniu.

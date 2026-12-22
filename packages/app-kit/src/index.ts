@@ -4,6 +4,7 @@ export { SmtailorPasses, type SmtailorOptions, type SmtailorPass } from './smtai
 export type { FieldDef, FieldType, SelectOptions } from './fields';
 export type { ResourceDef, ActionDef, ActionResult, ResourceHooks, NamedFilterDef, Where } from './resource';
 export type { SettingsDef } from './settings';
+export { SITE_CONTRACT, checkSiteContent, type SiteOptions } from './site';
 export type { MetricDef } from './metrics';
 export type { Actor, Ctx, Level, AccessRule } from './types';
 export {

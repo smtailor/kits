@@ -5,6 +5,7 @@
   "workspaces": [
     "packages/app-kit",
     "packages/admin-kit",
+    "packages/site-kit",
     "examples/demo"
   ],
   "scripts": {

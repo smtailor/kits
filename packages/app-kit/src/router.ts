@@ -75,6 +75,24 @@ export function buildRouter(kit: Kit): Router {
   router.get('/capabilities', wrap(async () => kit.capabilities()));
   router.get('/public/settings', wrap(async () => internals.settings.publicValues()));
 
+  // Strona (site-kit): treść opublikowana dla frontu na innej domenie — publiczna, bez ciasteczek.
+  if (internals.site) {
+    const site = internals.site;
+    router.get(
+      '/site',
+      wrap(async (_req, res) => {
+        res.set('Access-Control-Allow-Origin', '*');
+        res.set('Cache-Control', 'no-cache');
+        res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+        return site.publicContent();
+      }),
+    );
+    router.get('/admin/_site', wrap(async (req) => site.state(await ctxOf(req))));
+    router.put('/admin/_site/draft', wrap(async (req) => site.saveDraft(req.body, await ctxOf(req))));
+    router.post('/admin/_site/publish', wrap(async (req) => site.publish(await ctxOf(req))));
+    router.post('/admin/_site/discard', wrap(async (req) => site.discard(await ctxOf(req))));
+  }
+
   // Zmienne projektu: nazwy i opisy (bez wartości) do formularza w SMTailor.
   router.get(
     '/env',

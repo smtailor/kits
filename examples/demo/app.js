@@ -40,7 +40,7 @@ const Request = mongoose.models.ServiceRequest || mongoose.model('ServiceRequest
 }, { collection: 'service_requests' }));
 
 function createKit(options = {}) {
-  const kit = smtailor({ name: 'Flota (demo)', mongoose, express, ...options });
+  const kit = smtailor({ name: 'Flota (demo)', mongoose, express, site: true, ...options });
 
   kit.defineResource('companies', {
     model: Company,

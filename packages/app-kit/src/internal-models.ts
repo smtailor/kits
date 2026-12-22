@@ -6,6 +6,7 @@ export interface InternalModels {
   Session: Model<any>;
   Audit: Model<any>;
   Setting: Model<any>;
+  Site: Model<any>;
 }
 
 export function internalModels(mongoose: Mongoose, connection: Connection, options: { auditRetentionDays?: number } = {}): InternalModels {
@@ -83,10 +84,27 @@ export function internalModels(mongoose: Mongoose, connection: Connection, optio
     { versionKey: false, minimize: false },
   );
 
+  // Treść strony (site-kit): szkic z edytora SMTailor i wersja opublikowana.
+  const siteSchema = new Schema(
+    {
+      _id: { type: String },
+      draft: { type: Schema.Types.Mixed, default: null },
+      published: { type: Schema.Types.Mixed, default: null },
+      revision: { type: Number, default: 0 },
+      version: { type: Number, default: 0 },
+      draftUpdatedAt: Date,
+      draftUpdatedBy: { id: String, name: String },
+      publishedAt: Date,
+      publishedBy: { id: String, name: String },
+    },
+    { versionKey: false, minimize: false },
+  );
+
   return {
     Admin: model('SmtailorKitAdmin', adminSchema, 'smtailor_admins'),
     Session: model('SmtailorKitSession', sessionSchema, 'smtailor_sessions'),
     Audit: model('SmtailorKitAudit', auditSchema, 'smtailor_audit'),
     Setting: model('SmtailorKitSetting', settingSchema, 'smtailor_settings'),
+    Site: model('SmtailorKitSite', siteSchema, 'smtailor_site'),
   };
 }
