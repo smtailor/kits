@@ -48,9 +48,26 @@ export function displayText(field: Field | undefined, value: unknown, refs?: Ref
       return (field.resource && refs?.[field.resource]?.[String(value)]) || String(value);
     case 'json':
       return JSON.stringify(value);
+    case 'tags':
+      return Array.isArray(value) ? value.join(', ') : String(value);
+    case 'list': {
+      const count = Array.isArray(value) ? value.length : 0;
+      return `${count} ${plural(count, 'pozycja', 'pozycje', 'pozycji')}`;
+    }
     default:
       return String(value);
   }
+}
+
+const currencyFormat = new Intl.NumberFormat('pl-PL', { style: 'currency', currency: 'PLN', maximumFractionDigits: 2 });
+const currencyWhole = new Intl.NumberFormat('pl-PL', { style: 'currency', currency: 'PLN', maximumFractionDigits: 0 });
+
+/** Liczba na wykresie i w tabeli zakładki: złote, procenty albo zwykła liczba. Na osi kwoty bez groszy, gdy są całe. */
+export function formatMeasure(value: number | null | undefined, format?: string, unit?: string, options: { axis?: boolean } = {}): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  if (format === 'currency') return (options.axis && Number.isInteger(value) ? currencyWhole : currencyFormat).format(value);
+  if (format === 'percent') return `${numberFormat.format(value)}%`;
+  return formatNumber(value, unit);
 }
 
 export function plural(count: number, one: string, few: string, many: string): string {

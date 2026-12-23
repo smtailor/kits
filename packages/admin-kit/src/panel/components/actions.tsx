@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api';
 import { usePanel } from '../context';
 import { plural } from '../format';
-import type { ActionMeta, ActionOutput, ResourceMeta } from '../types';
+import type { ActionMeta, ActionOutput, Job, ResourceMeta } from '../types';
 import { FieldInput, formPayload, initialForm, type FormState } from './fields';
+import { JobProgress } from './jobs';
 import { Button, Dialog, Icon } from './ui';
 
 export const RESTORE_ACTION: ActionMeta = {
@@ -28,21 +29,25 @@ export function ActionDialog({
   resource,
   action,
   target,
+  initial,
   onClose,
   onDone,
 }: {
   resource: ResourceMeta;
   action: ActionMeta;
   target: ActionTarget;
+  /** Wartości startowe pól akcji (np. część, do której dodajemy ofertę). */
+  initial?: Record<string, unknown>;
   onClose: () => void;
   onDone: (output: ActionOutput) => void;
 }) {
   const { api, notify } = usePanel();
-  const [form, setForm] = useState<FormState>(() => initialForm(action.input));
+  const [form, setForm] = useState<FormState>(() => initialForm(action.input, initial));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ActionOutput | null>(null);
+  const [job, setJob] = useState<Job | null>(null);
   const skipForm = !needsDialog(action, target);
   const started = useRef(false);
 
@@ -57,7 +62,9 @@ export function ActionDialog({
           ? await api.recordAction(resource.name, target.id, action.name, input)
           : await api.collectionAction(resource.name, action.name, input, target.kind === 'bulk' ? target.ids : undefined);
       onDone(output);
-      if (output.secret || output.failed?.length) {
+      if (output.job) {
+        setJob(output.job);
+      } else if (output.secret || output.failed?.length) {
         setResult(output);
       } else {
         notify(output.message ?? 'Gotowe.');
@@ -86,6 +93,29 @@ export function ActionDialog({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  if (job) {
+    return (
+      <Dialog
+        title={action.label}
+        onClose={onClose}
+        footer={
+          <Button variant="primary" onClick={onClose}>
+            Zamknij
+          </Button>
+        }
+      >
+        <JobProgress
+          initial={job}
+          onFinish={(finished) => {
+            notify(finished.message || 'Gotowe.', finished.status === 'done' ? 'success' : 'error');
+            onDone({});
+          }}
+        />
+        <p className="muted small">Możesz zamknąć to okno — zadanie działa dalej, a postęp widać na liście.</p>
+      </Dialog>
+    );
+  }
 
   if (skipForm && !result) return null;
 

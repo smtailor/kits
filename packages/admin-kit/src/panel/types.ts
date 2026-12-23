@@ -14,7 +14,7 @@ export interface Option {
   label: string;
 }
 
-export type FieldType = 'text' | 'textarea' | 'email' | 'url' | 'phone' | 'number' | 'date' | 'datetime' | 'select' | 'toggle' | 'ref' | 'json';
+export type FieldType = 'text' | 'textarea' | 'email' | 'url' | 'phone' | 'number' | 'date' | 'datetime' | 'select' | 'toggle' | 'ref' | 'json' | 'tags' | 'image' | 'list';
 
 export interface Field {
   key: string;
@@ -37,6 +37,13 @@ export interface Field {
   patternMessage?: string;
   options?: Option[];
   resource?: string;
+  /** `list`: pola jednego wiersza. */
+  fields?: Field[];
+  itemKey?: string;
+  itemLabel?: string;
+  maxItems?: number;
+  /** Wartość startowa w nowym wierszu listy. */
+  default?: unknown;
 }
 
 export interface ActionMeta {
@@ -48,6 +55,45 @@ export interface ActionMeta {
   bulk: boolean;
   global: boolean;
   danger: boolean;
+  /** Długa akcja: wynik przychodzi jako zadanie z postępem. */
+  background?: boolean;
+}
+
+export type ViewMeta =
+  | { name: string; type: 'related'; label: string; resource: string; field: string; columns?: string[]; sort?: string; pageSize: number }
+  | { name: string; type: 'chart'; label: string; description?: string; format: 'number' | 'currency' | 'percent'; unit?: string }
+  | { name: string; type: 'table'; label: string; description?: string };
+
+export interface ChartData {
+  type: 'chart';
+  series: { key: string; label: string }[];
+  points: { at: string; values: Record<string, number | null> }[];
+}
+
+export interface TableData {
+  type: 'table';
+  columns: { key: string; label: string; format?: 'number' | 'currency' | 'percent' | 'text' | 'date' | 'datetime'; unit?: string }[];
+  rows: Record<string, unknown>[];
+}
+
+export type JobStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
+
+export interface Job {
+  id: string;
+  resource: string;
+  action: string;
+  label: string;
+  recordId: string | null;
+  recordTitle: string | null;
+  count: number | null;
+  status: JobStatus;
+  done: number;
+  total: number | null;
+  message: string;
+  cancelRequested: boolean;
+  actor: { id: string; name: string };
+  startedAt: string;
+  finishedAt: string | null;
 }
 
 export interface FilterMeta {
@@ -71,6 +117,8 @@ export interface ResourceMeta {
   pageSize: number;
   trash: boolean;
   actions: ActionMeta[];
+  /** Zakładki na stronie rekordu (starsze app-kit ich nie podają). */
+  views?: ViewMeta[];
   can: { create: boolean; update: boolean; delete: boolean };
   menu: { group?: string; order: number; hidden: boolean };
 }
@@ -124,6 +172,8 @@ export interface ActionOutput {
   item?: Detail | null;
   done?: number;
   failed?: { id: string; message: string }[];
+  /** Akcja w tle: zadanie do śledzenia. */
+  job?: Job;
 }
 
 export interface Metric {

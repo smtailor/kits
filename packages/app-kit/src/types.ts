@@ -27,6 +27,17 @@ export interface Ctx {
   log(message: string): void;
   /** Ustawienia aplikacji (z `defineSettings`). */
   settings<T = Record<string, unknown>>(group: string): Promise<T>;
+  /** Postęp zadania — tylko w akcjach z `background: true`. */
+  job?: JobHandle;
+}
+
+/** Postęp akcji w tle (`ctx.job`). */
+export interface JobHandle {
+  id: string;
+  /** Ile zrobiono z ilu; `message` widać pod paskiem postępu. */
+  progress(done: number, total?: number | null, message?: string): Promise<void>;
+  /** Czy admin poprosił o przerwanie (sprawdzaj między krokami). */
+  cancelled(): Promise<boolean>;
 }
 
 /** Reguła dostępu: minimalny poziom, `false` (nikt), `true` (każdy zalogowany) albo funkcja. */

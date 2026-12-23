@@ -2,7 +2,8 @@ import type { Mongoose } from 'mongoose';
 import { AuditLog, diffRecords } from './audit';
 import { idStorage } from './check';
 import { KitError, conflict, forbidden, notFound, userError, validationError } from './errors';
-import { FieldProblem, coerceValue, fieldFilter, serializeValue, type NormalizedField } from './fields';
+import { FieldProblem, coerceValue, fieldFilter, mergeListRows, serializeValue, type NormalizedField, ListProblem } from './fields';
+import type { JobRunner } from './jobs';
 import { parseListQuery } from './query';
 import { DEFAULT_LEVELS, type ActionResult, type NormalizedAction, type NormalizedResource, type Where } from './resource';
 import { allowed, type Ctx } from './types';
@@ -43,6 +44,7 @@ export class ResourceService {
     private readonly mongoose: Mongoose,
     private readonly resources: Map<string, NormalizedResource>,
     private readonly audit: AuditLog,
+    private readonly jobs?: JobRunner,
   ) {}
 
   resource(name: string, ctx: Ctx): NormalizedResource {
@@ -185,6 +187,17 @@ export class ResourceService {
     }
     if (Object.keys(filterProblems).length) throw validationError(filterProblems, 'Popraw filtry.');
 
+    if (query.parent) {
+      const field = resource.fields.get(query.parent.field);
+      if (!field || field.type !== 'ref') throw userError(`Nie da się pokazać rekordów powiązanych przez pole „${query.parent.field}”.`);
+      try {
+        parts.push({ [field.key]: this.castRef(field, query.parent.id) });
+      } catch (error) {
+        if (error instanceof FieldProblem) throw userError(error.message);
+        throw error;
+      }
+    }
+
     if (query.ids) {
       const ids: unknown[] = [];
       for (const id of query.ids) {
@@ -312,8 +325,14 @@ export class ResourceService {
       try {
         changes[key] = coerceValue(field, body[key]);
       } catch (error) {
-        if (error instanceof FieldProblem) problems[key] = error.message;
-        else throw error;
+        if (!(error instanceof FieldProblem)) throw error;
+        problems[key] = error.message;
+        // Lista: dodatkowo błąd przy konkretnym polu wiersza (`pole.numer.podpole`).
+        if (error instanceof ListProblem) {
+          for (const [row, rowProblems] of Object.entries(error.rows)) {
+            for (const [sub, message] of Object.entries(rowProblems)) problems[`${key}.${row}.${sub}`] = message;
+          }
+        }
       }
     }
 
@@ -391,6 +410,10 @@ export class ResourceService {
     const changes = await this.validate([...resource.fields.values()], body, 'update');
     if (!Object.keys(changes).length) return this.detail(resource, before, ctx);
 
+    for (const [key, value] of Object.entries(changes)) {
+      const field = resource.fields.get(key);
+      if (field?.type === 'list' && Array.isArray(value)) changes[key] = mergeListRows(field, doc.get(key), value as Record<string, unknown>[]);
+    }
     await resource.def.hooks?.beforeSave?.(changes, ctx, doc);
     for (const [path, value] of Object.entries(changes)) doc.set(path, value);
     await this.save(resource, doc);
@@ -436,8 +459,73 @@ export class ResourceService {
     const action = this.action(resource, actionName);
     if (action.global) throw userError('Ta akcja nie dotyczy pojedynczego rekordu.');
     const input = await this.validate(action.input, isPlainObject(body) && isPlainObject(body.input) ? body.input : {}, 'input');
+    if (action.background) {
+      const doc = await this.findOne(resource, id, ctx);
+      if (!this.canAction(resource, action, ctx, doc)) throw forbidden('Ta akcja nie jest teraz dostępna dla tego rekordu.');
+      const job = await this.runner().start(
+        { resource: resource.name, action: action.name, label: action.label, recordId: idString(doc._id), recordTitle: this.serialize(resource, doc).title, ctx },
+        async (_job, jobCtx) => (await this.executeOnRecord(resource, action, id, input, jobCtx)).output,
+      );
+      return { message: 'Zadanie ruszyło w tle.', job };
+    }
     const result = await this.executeOnRecord(resource, action, id, input, ctx);
     return { ...result.output, item: result.detail };
+  }
+
+  private runner(): JobRunner {
+    if (!this.jobs) throw userError('Akcje w tle są niedostępne.');
+    return this.jobs;
+  }
+
+  /** Zadania zasobu (trwające albo ostatnie) i jedno zadanie — dla paska postępu w panelu. */
+  async jobList(name: string, url: string, ctx: Ctx) {
+    const resource = this.resource(name, ctx);
+    const params = new URLSearchParams(url.split('?')[1] || '');
+    return { items: await this.runner().list(resource.name, { active: params.get('active') === '1', limit: Number(params.get('limit')) || 10 }) };
+  }
+
+  async job(id: string, ctx: Ctx) {
+    const job = await this.runner().get(id);
+    this.resource(job.resource, ctx);
+    return { job };
+  }
+
+  async cancelJob(id: string, ctx: Ctx) {
+    const job = await this.runner().get(id);
+    const resource = this.resource(job.resource, ctx);
+    const action = resource.actions.get(job.action);
+    if (!action || !this.canAction(resource, action, ctx)) throw forbidden('Nie możesz przerwać tego zadania.');
+    return { job: await this.runner().cancel(id) };
+  }
+
+  /** Dane zakładki rekordu (wykres albo tabela). */
+  async view(name: string, id: string, viewName: string, ctx: Ctx) {
+    const resource = this.resource(name, ctx);
+    const view = resource.views.get(viewName);
+    if (!view) throw notFound('Nie ma takiej zakładki.');
+    if (view.def.type === 'related') throw userError('Rekordy powiązane pobiera się z listy zasobu (parent[pole]=id).');
+    const doc = await this.findOne(resource, id, ctx);
+    if (!this.can(resource, 'read', ctx, doc)) throw forbidden();
+    if (view.def.type === 'chart') {
+      const data = await view.def.data(doc, ctx);
+      const series = (data?.series || []).map((serie) => ({ key: String(serie.key), label: String(serie.label ?? serie.key) }));
+      const points = (data?.points || [])
+        .map((point) => ({
+          at: new Date(point.at).toISOString(),
+          values: Object.fromEntries(series.map((serie) => {
+            const value = point.values?.[serie.key];
+            return [serie.key, typeof value === 'number' && Number.isFinite(value) ? value : null];
+          })),
+        }))
+        .sort((a, b) => a.at.localeCompare(b.at));
+      return { type: 'chart', series, points };
+    }
+    const data = await view.def.data(doc, ctx);
+    return {
+      type: 'table',
+      columns: (data?.columns || []).map((column) => ({ ...column, key: String(column.key), label: String(column.label ?? column.key) })),
+      rows: (data?.rows || []).map((row) => serializeValue(undefined, row)),
+    };
   }
 
   /** Akcja na zaznaczonych rekordach (`bulk`) albo bez rekordu (`global`). */
@@ -449,6 +537,14 @@ export class ResourceService {
 
     if (action.global) {
       if (!this.canAction(resource, action, ctx)) throw forbidden('Ta akcja nie jest dla Ciebie dostępna.');
+      if (action.background) {
+        const job = await this.runner().start({ resource: resource.name, action: action.name, label: action.label, ctx }, async (_job, jobCtx) => {
+          const output = normalizeResult(await action.run(null as never, input, jobCtx));
+          await this.audit.write({ ctx: jobCtx, resource: resource.name, op: `action:${action.name}`, message: output.message });
+          return output;
+        });
+        return { message: 'Zadanie ruszyło w tle.', job };
+      }
       const raw = await action.run(null as never, input, ctx);
       const output = normalizeResult(raw);
       await this.audit.write({ ctx, resource: resource.name, op: `action:${action.name}`, message: output.message });
@@ -459,18 +555,31 @@ export class ResourceService {
     const ids = Array.isArray(data.ids) ? data.ids.map(String).slice(0, MAX_BULK) : [];
     if (!ids.length) throw userError('Zaznacz co najmniej jeden rekord.');
 
-    const failed: { id: string; message: string }[] = [];
-    let done = 0;
-    for (const id of ids) {
-      try {
-        await this.executeOnRecord(resource, action, id, input, ctx);
-        done++;
-      } catch (error) {
-        failed.push({ id, message: error instanceof KitError ? error.message : 'Błąd serwera.' });
-        if (!(error instanceof KitError)) console.error('[smtailor] akcja nie powiodła się:', error);
+    const runAll = async (runCtx: Ctx) => {
+      const failed: { id: string; message: string }[] = [];
+      let done = 0;
+      for (const [index, id] of ids.entries()) {
+        if (runCtx.job && (await runCtx.job.cancelled())) break;
+        try {
+          await this.executeOnRecord(resource, action, id, input, runCtx);
+          done++;
+        } catch (error) {
+          failed.push({ id, message: error instanceof KitError ? error.message : 'Błąd serwera.' });
+          if (!(error instanceof KitError)) console.error('[smtailor] akcja nie powiodła się:', error);
+        }
+        await runCtx.job?.progress(index + 1, ids.length, failed.length ? `Błędy: ${failed.length}` : undefined);
       }
+      return { message: `Wykonano dla ${done} z ${ids.length}.`, done, failed };
+    };
+    if (action.background) {
+      const job = await this.runner().start({ resource: resource.name, action: action.name, label: action.label, count: ids.length, ctx }, async (_job, jobCtx) => {
+        const result = await runAll(jobCtx);
+        // W zadaniu nie ma listy błędów — pierwszy trafia do komunikatu.
+        return { message: result.failed[0] ? `${result.message} Pierwszy błąd: ${result.failed[0].message}` : result.message };
+      });
+      return { message: 'Zadanie ruszyło w tle.', job };
     }
-    return { message: `Wykonano dla ${done} z ${ids.length}.`, done, failed };
+    return runAll(ctx);
   }
 
   private async executeOnRecord(resource: NormalizedResource, action: NormalizedAction, id: string, input: Record<string, unknown>, ctx: Ctx) {

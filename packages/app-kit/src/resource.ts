@@ -1,5 +1,5 @@
 import type { Model } from 'mongoose';
-import { FIELD_TYPES, normalizeField, type FieldDef, type NormalizedField } from './fields';
+import { FIELD_TYPES, LIST_ITEM_TYPES, normalizeField, type FieldDef, type NormalizedField } from './fields';
 import type { AccessRule, Ctx, Level } from './types';
 import { humanize, suggestion } from './util';
 
@@ -31,11 +31,57 @@ export interface ActionDef<R = any> {
   danger?: boolean;
   /** Akcja dostępna także dla rekordów w koszu. */
   inTrash?: boolean;
+  /**
+   * Długa akcja: panel dostaje od razu numer zadania i pokazuje pasek postępu.
+   * `run` dostaje `ctx.job` (`progress`, `cancelled`). Wynik i błąd trafiają do zadania i dziennika.
+   */
+  background?: boolean;
   /** Minimalny poziom; domyślnie `edit`. */
   level?: AccessRule<R>;
   visible?: (record: any, ctx: Ctx) => boolean;
   run: (record: R, input: Record<string, any>, ctx: Ctx) => unknown;
 }
+
+/** Dane wykresu: punkty w czasie, kilka serii. */
+export interface ChartData {
+  series: { key: string; label: string }[];
+  points: { at: string | Date; values: Record<string, number | null | undefined> }[];
+}
+
+/** Dane tabeli: kolumny i wiersze. */
+export interface TableData {
+  columns: { key: string; label: string; format?: 'number' | 'currency' | 'percent' | 'text' | 'date' | 'datetime'; unit?: string }[];
+  rows: Record<string, unknown>[];
+}
+
+/** Zakładka na stronie rekordu. */
+export type ViewDef<R = any> =
+  | {
+      type: 'related';
+      label: string;
+      /** Zasób z rekordami powiązanymi (np. oferty części). */
+      resource: string;
+      /** Pole `ref` w tamtym zasobie, które wskazuje na ten rekord. */
+      field: string;
+      columns?: string[];
+      sort?: string;
+      pageSize?: number;
+    }
+  | {
+      type: 'chart';
+      label: string;
+      description?: string;
+      /** Jak pokazywać liczby; `currency` = złote. */
+      format?: 'number' | 'currency' | 'percent';
+      unit?: string;
+      data: (record: R, ctx: Ctx) => ChartData | Promise<ChartData>;
+    }
+  | {
+      type: 'table';
+      label: string;
+      description?: string;
+      data: (record: R, ctx: Ctx) => TableData | Promise<TableData>;
+    };
 
 export interface ResourceHooks<R = any> {
   /** Przed zapisem (edycja i dodawanie). Można zmienić `changes` albo rzucić `userError`. */
@@ -64,7 +110,14 @@ export interface ResourceDef<R = any> {
   defaults?: Record<string, unknown> | ((ctx: Ctx) => Record<string, unknown>);
   hooks?: ResourceHooks<R>;
   actions?: Record<string, ActionDef<R>>;
+  /** Zakładki na stronie rekordu: powiązane rekordy, wykres, tabela. */
+  views?: Record<string, ViewDef<R>>;
   menu?: { group?: string; order?: number; hidden?: boolean };
+}
+
+export interface NormalizedView {
+  name: string;
+  def: ViewDef;
 }
 
 export interface NormalizedFilter {
@@ -94,6 +147,7 @@ export interface NormalizedResource {
   pageSize: number;
   softDelete?: string;
   actions: Map<string, NormalizedAction>;
+  views: Map<string, NormalizedView>;
   title: (record: any) => string;
   menu: { group?: string; order: number; hidden: boolean };
 }
@@ -123,6 +177,7 @@ export function normalizeResource(name: string, def: ResourceDef, problems: stri
     }
     if (fieldDef.type === 'select' && !fieldDef.options) problems.push(`${where}.fields.${key}: pole select wymaga \`options\``);
     if (fieldDef.type === 'ref' && !fieldDef.resource) problems.push(`${where}.fields.${key}: pole ref wymaga \`resource\` (nazwa zasobu)`);
+    if (fieldDef.type === 'list') checkListField(`${where}.fields.${key}`, fieldDef, problems);
     try {
       fields.set(key, normalizeField(key, fieldDef));
     } catch (error) {
@@ -139,7 +194,7 @@ export function normalizeResource(name: string, def: ResourceDef, problems: stri
       return false;
     });
 
-  const columns = def.list?.columns ? known(def.list.columns, 'list.columns') : keys.filter((k) => fields.get(k)!.type !== 'textarea' && fields.get(k)!.type !== 'json').slice(0, 5);
+  const columns = def.list?.columns ? known(def.list.columns, 'list.columns') : keys.filter((k) => !['textarea', 'json', 'list'].includes(fields.get(k)!.type)).slice(0, 5);
   const search = known(def.search, 'search');
   for (const key of search) {
     const type = fields.get(key)!.type;
@@ -154,7 +209,7 @@ export function normalizeResource(name: string, def: ResourceDef, problems: stri
         problems.push(`${where}.filters.${filterName}: pole „${filterName}” nie ma opisu w fields${suggestion(filterName, keys)}`);
         continue;
       }
-      if (field.type === 'json' || field.type === 'textarea') problems.push(`${where}.filters.${filterName}: po polu typu ${field.type} nie da się filtrować`);
+      if (['json', 'textarea', 'list'].includes(field.type)) problems.push(`${where}.filters.${filterName}: po polu typu ${field.type} nie da się filtrować`);
       filters.push({ name: filterName, label: field.label, kind: 'field', field });
     } else if (filterDef && typeof filterDef === 'object' && 'where' in filterDef) {
       if (fields.has(filterName)) problems.push(`${where}.filters.${filterName}: filtr nazwany nie może mieć nazwy pola`);
@@ -186,6 +241,7 @@ export function normalizeResource(name: string, def: ResourceDef, problems: stri
         problems.push(`${where}.actions.${actionName}.input.${key}: nieznany typ „${inputDef?.type}”`);
         continue;
       }
+      if (inputDef.type === 'list') checkListField(`${where}.actions.${actionName}.input.${key}`, inputDef, problems);
       input.push(normalizeField(key, inputDef));
     }
     actions.set(actionName, { ...actionDef, name: actionName, input });
@@ -202,6 +258,23 @@ export function normalizeResource(name: string, def: ResourceDef, problems: stri
       visible: (record: any) => Boolean(getDeleted(record, def.softDelete!)),
       run: async () => undefined,
     });
+  }
+
+  const views = new Map<string, NormalizedView>();
+  for (const [viewName, viewDef] of Object.entries(def.views || {})) {
+    const at = `${where}.views.${viewName}`;
+    if (!ACTION_NAME.test(viewName)) problems.push(`${at}: nazwa zakładki ma składać się z liter, cyfr i myślników`);
+    if (!viewDef || !['related', 'chart', 'table'].includes((viewDef as ViewDef).type)) {
+      problems.push(`${at}: podaj type: 'related', 'chart' albo 'table'`);
+      continue;
+    }
+    if (!viewDef.label) problems.push(`${at}: zakładka wymaga \`label\``);
+    if (viewDef.type === 'related') {
+      if (!viewDef.resource || !viewDef.field) problems.push(`${at}: zakładka related wymaga \`resource\` i \`field\` (pole ref w tamtym zasobie)`);
+    } else if (typeof viewDef.data !== 'function') {
+      problems.push(`${at}: zakładka ${viewDef.type} wymaga funkcji \`data\``);
+    }
+    views.set(viewName, { name: viewName, def: viewDef });
   }
 
   const label = typeof def.label === 'string' ? { one: def.label, many: def.label } : def.label ?? { one: humanize(name), many: humanize(name) };
@@ -224,9 +297,27 @@ export function normalizeResource(name: string, def: ResourceDef, problems: stri
     pageSize: Math.min(100, Math.max(1, def.list?.pageSize ?? 25)),
     ...(def.softDelete ? { softDelete: def.softDelete } : {}),
     actions,
+    views,
     title,
     menu: { group: def.menu?.group, order: def.menu?.order ?? 100, hidden: Boolean(def.menu?.hidden) },
   };
+}
+
+/** Pole `list`: wiersz z dozwolonych typów, klucz i tytuł wiersza wśród jego pól. */
+function checkListField(where: string, def: FieldDef, problems: string[]) {
+  const sub = Object.entries(def.fields || {});
+  if (!sub.length) problems.push(`${where}: pole list wymaga \`fields\` (pola jednego wiersza)`);
+  for (const [key, subDef] of sub) {
+    if (!subDef || !LIST_ITEM_TYPES.includes(subDef.type)) {
+      problems.push(`${where}.fields.${key}: w wierszu listy dozwolone są typy: ${LIST_ITEM_TYPES.join(', ')}`);
+    }
+    if (subDef?.type === 'select' && !subDef.options) problems.push(`${where}.fields.${key}: pole select wymaga \`options\``);
+  }
+  const names = sub.map(([key]) => key);
+  for (const option of ['itemKey', 'itemLabel'] as const) {
+    const value = def[option];
+    if (value && !names.includes(value)) problems.push(`${where}.${option}: pola „${value}” nie ma w fields wiersza${suggestion(value, names)}`);
+  }
 }
 
 function getDeleted(record: any, path: string): unknown {

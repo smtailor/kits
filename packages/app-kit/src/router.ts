@@ -163,6 +163,11 @@ export function buildRouter(kit: Kit): Router {
     }),
   );
 
+  // Akcje w tle: postęp jednego zadania, zadania zasobu, prośba o przerwanie.
+  router.get('/admin/_jobs/:id', wrap(async (req) => internals.service.job(req.params.id, await ctxOf(req))));
+  router.post('/admin/_jobs/:id/cancel', wrap(async (req) => internals.service.cancelJob(req.params.id, await ctxOf(req))));
+  router.get('/admin/:resource/_jobs', wrap(async (req) => internals.service.jobList(req.params.resource, req.originalUrl, await ctxOf(req))));
+
   router.get('/admin/:resource', wrap(async (req) => internals.service.list(req.params.resource, req.originalUrl, await ctxOf(req))));
   router.post('/admin/:resource', wrap(async (req) => internals.service.create(req.params.resource, req.body, await ctxOf(req))));
   router.get('/admin/:resource/_lookup', wrap(async (req) => internals.service.lookup(req.params.resource, req.originalUrl, await ctxOf(req))));
@@ -171,6 +176,10 @@ export function buildRouter(kit: Kit): Router {
     wrap(async (req) => internals.service.runCollectionAction(req.params.resource, req.params.action, req.body, await ctxOf(req))),
   );
   router.get('/admin/:resource/:id', wrap(async (req) => internals.service.get(req.params.resource, req.params.id, await ctxOf(req))));
+  router.get(
+    '/admin/:resource/:id/views/:view',
+    wrap(async (req) => internals.service.view(req.params.resource, req.params.id, req.params.view, await ctxOf(req))),
+  );
   router.patch('/admin/:resource/:id', wrap(async (req) => internals.service.update(req.params.resource, req.params.id, req.body, await ctxOf(req))));
   router.delete('/admin/:resource/:id', wrap(async (req) => internals.service.remove(req.params.resource, req.params.id, await ctxOf(req))));
   router.post(

@@ -1,4 +1,4 @@
-import type { ActionOutput, Actor, AuditEntry, Capabilities, Detail, ListResponse, Manifest, Metric, Page, SettingsGroup } from './types';
+import type { ActionOutput, Actor, AuditEntry, Capabilities, ChartData, Detail, Job, ListResponse, Manifest, Metric, Page, SettingsGroup, TableData } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -87,6 +87,10 @@ export function createApi(base: string, options: ApiOptions = {}) {
       request<ActionOutput>('POST', `/admin/${enc(resource)}/${enc(id)}/actions/${enc(action)}`, { input }),
     collectionAction: (resource: string, action: string, input: Record<string, unknown>, ids?: string[]) =>
       request<ActionOutput>('POST', `/admin/${enc(resource)}/_actions/${enc(action)}`, { input, ...(ids ? { ids } : {}) }),
+    view: (resource: string, id: string, view: string) => request<ChartData | TableData>('GET', `/admin/${enc(resource)}/${enc(id)}/views/${enc(view)}`),
+    job: (id: string) => request<{ job: Job }>('GET', `/admin/_jobs/${enc(id)}`),
+    cancelJob: (id: string) => request<{ job: Job }>('POST', `/admin/_jobs/${enc(id)}/cancel`, {}),
+    jobs: (resource: string, active = true) => request<{ items: Job[] }>('GET', `/admin/${enc(resource)}/_jobs${active ? '?active=1' : ''}`),
   };
 }
 

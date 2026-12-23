@@ -460,8 +460,13 @@ export const SHOP_EVENT_TYPES: readonly ShopEventType[] = ['order.created', 'ord
 export type PriceRounding = 'none' | 'zl' | '99' | '9' | '10';
 
 export interface PricingRules {
-  /** Marża w procentach od kosztu (np. 15). */
+  /** Marża w procentach (np. 15): od kosztu (narzut) albo od ceny sprzedaży — zob. `basis`. */
   margin: number;
+  /**
+   * `cost` (domyślnie): cena = koszt × (1 + marża) — narzut.
+   * `price`: marża jest częścią ceny sprzedaży: cena = koszt ÷ (1 − marża), np. 15% → koszt ÷ 0,85.
+   */
+  basis?: 'cost' | 'price';
   /** Najmniejszy zysk na sztuce w groszach (np. 2000 = 20 zł). */
   minProfit?: number;
   rounding?: PriceRounding;
@@ -478,7 +483,7 @@ export function priceFromCost(cost: Grosze, rules: PricingRules, category?: stri
   if (!Number.isFinite(cost) || cost < 0) throw new Error(`Koszt musi być liczbą groszy ≥ 0 (jest ${cost}).`);
   const own = category ? rules.categories?.[category] : undefined;
   const margin = Number.isFinite(own as number) ? (own as number) : Number(rules.margin) || 0;
-  let price = Math.ceil(cost * (1 + margin / 100));
+  let price = rules.basis === 'price' ? Math.ceil(cost / (1 - Math.min(margin, 95) / 100)) : Math.ceil(cost * (1 + margin / 100));
   if (rules.minProfit && price - cost < rules.minProfit) price = cost + Math.round(rules.minProfit);
   switch (rules.rounding || 'none') {
     case 'zl':
@@ -508,9 +513,28 @@ export const ROUNDING_OPTIONS: { value: PriceRounding; label: string }[] = [
  * Pola grupy ustawień cen do `kit.defineSettings('pricing', pricingSettings({ … }))`: marża, minimalny
  * zysk, zaokrąglenie i (opcjonalnie) marża osobno dla kategorii aplikacji.
  */
-export function pricingSettings(options: { label?: string; description?: string; categories?: { key: string; label: string }[]; defaults?: { margin?: number; minProfit?: number; rounding?: PriceRounding } } = {}) {
+export const MARGIN_BASIS_OPTIONS: { value: 'cost' | 'price'; label: string }[] = [
+  { value: 'cost', label: 'Od kosztu zakupu (narzut)' },
+  { value: 'price', label: 'Od ceny sprzedaży' },
+];
+
+export function pricingSettings(
+  options: {
+    label?: string;
+    description?: string;
+    categories?: { key: string; label: string }[];
+    defaults?: { margin?: number; minProfit?: number; rounding?: PriceRounding; basis?: 'cost' | 'price' };
+  } = {},
+) {
   const fields: Record<string, any> = {
-    margin: { type: 'number', label: 'Marża', unit: '%', min: 0, max: 500, required: true, help: 'Procent od kosztu zakupu.' },
+    margin: { type: 'number', label: 'Marża', unit: '%', min: 0, max: 500, required: true, help: 'Procent od kosztu zakupu albo od ceny sprzedaży (pole niżej).' },
+    basis: {
+      type: 'select',
+      label: 'Marża liczona',
+      options: MARGIN_BASIS_OPTIONS,
+      required: true,
+      help: 'Od ceny sprzedaży: 15% z kosztu 85 zł daje 100 zł. Od kosztu: 15% z 85 zł daje 97,75 zł. Od ceny sprzedaży marża do 95%.',
+    },
     minProfit: { type: 'number', label: 'Najmniejszy zysk na sztuce', unit: 'zł', min: 0, max: 100000, help: 'Gdy marża daje mniej, cena rośnie do tego zysku.' },
     rounding: { type: 'select', label: 'Zaokrąglanie cen', options: ROUNDING_OPTIONS, required: true },
   };
@@ -522,7 +546,7 @@ export function pricingSettings(options: { label?: string; description?: string;
     label: options.label ?? 'Ceny w sklepie',
     description: options.description ?? 'Ceny w sklepie SMTailor liczą się z kosztu zakupu według tych ustawień. Po zapisaniu sklep dostaje nowe ceny.',
     fields,
-    defaults: { margin: options.defaults?.margin ?? 15, minProfit: options.defaults?.minProfit ?? 0, rounding: options.defaults?.rounding ?? 'zl' },
+    defaults: { margin: options.defaults?.margin ?? 15, basis: options.defaults?.basis ?? 'cost', minProfit: options.defaults?.minProfit ?? 0, rounding: options.defaults?.rounding ?? 'zl' },
   };
 }
 
@@ -534,6 +558,7 @@ export function pricingRules(values: Record<string, unknown>): PricingRules {
   }
   return {
     margin: Number(values?.margin) || 0,
+    basis: values?.basis === 'price' ? 'price' : 'cost',
     minProfit: Math.round((Number(values?.minProfit) || 0) * 100),
     rounding: (ROUNDING_OPTIONS.some((option) => option.value === values?.rounding) ? values.rounding : 'none') as PriceRounding,
     categories,

@@ -35,6 +35,17 @@ async function seed() {
         plate: `KR ${String(10000 + i * 97 + k * 13).slice(-5)}`,
         vin: k % 2 ? '' : `DEMO${String(i).padStart(3, '0')}${k}XYZ12345`,
         mass: { tyres: 20 + ((i * 7 + k * 5) % 40), batteries: (i + k) % 3 ? 12 : 0 },
+        keywords: k % 2 ? [] : ['dostawczy', i % 2 ? 'chłodnia' : 'miasto'],
+        tyreSets: [
+          { code: 'lato', label: 'Letnie', size: '215/65 R16', pressure: 3.2, enabled: true, internal: { supplier: 'demo' } },
+          { code: 'zima', label: 'Zimowe', size: '215/65 R16', pressure: 3.4, enabled: k % 2 === 0 },
+        ].slice(0, 1 + ((i + k) % 2)),
+        // 10 miesięcy wymyślonych kosztów; jeden miesiąc bez danych o paliwie (przerwa w linii).
+        costs: Array.from({ length: 10 }, (_, m) => ({
+          at: new Date(Date.UTC(2026, m, 1)),
+          service: 300 + ((i * 131 + m * 97) % 900),
+          fuel: m === 6 ? null : 1400 + ((i * 53 + m * 211) % 700),
+        })),
       });
     }
   });

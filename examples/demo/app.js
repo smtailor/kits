@@ -26,8 +26,27 @@ const Vehicle = mongoose.models.Vehicle || mongoose.model('Vehicle', new mongoos
   vin: String,
   plate: String,
   mass: { type: new mongoose.Schema({ tyres: { type: Number, default: 0 }, batteries: { type: Number, default: 0 } }, { _id: false, strict: false }), default: () => ({}) },
+  keywords: { type: [String], default: [] },
+  photo: String,
+  tyreSets: {
+    type: [new mongoose.Schema({
+      code: { type: String, required: true },
+      label: String,
+      size: String,
+      enabled: { type: Boolean, default: true },
+      pressure: Number,
+      lastCheck: Date,
+      // Dane spoza opisu panelu: zapis z panelu ich nie gubi.
+      internal: mongoose.Schema.Types.Mixed,
+    }, { _id: false })],
+    default: [],
+  },
+  // Miesięczne koszty (wymyślone) do wykresu.
+  costs: { type: [{ at: Date, service: Number, fuel: Number }], default: [] },
   deletedAt: { type: Date, default: null },
 }, { collection: 'vehicles' }));
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const Request = mongoose.models.ServiceRequest || mongoose.model('ServiceRequest', new mongoose.Schema({
   companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true },
@@ -113,11 +132,89 @@ function createKit(options = {}) {
       companyId: { type: 'ref', resource: 'companies', label: 'Właściciel', required: true },
       'mass.tyres': { type: 'number', label: 'Opony', unit: 'kg', min: 0, section: 'Masy odpadów' },
       'mass.batteries': { type: 'number', label: 'Akumulatory', unit: 'kg', min: 0, section: 'Masy odpadów' },
+      photo: { type: 'image', label: 'Zdjęcie', section: 'Wyposażenie' },
+      keywords: { type: 'tags', label: 'Słowa kluczowe', help: 'Każde w osobnej linii, np. „chłodnia”.', maxItems: 20, section: 'Wyposażenie' },
+      tyreSets: {
+        type: 'list',
+        label: 'Komplety opon',
+        section: 'Wyposażenie',
+        itemKey: 'code',
+        itemLabel: 'label',
+        maxItems: 6,
+        fields: {
+          code: { type: 'text', label: 'Kod', required: true, pattern: /^[a-z0-9-]+$/, patternMessage: 'Małe litery, cyfry i myślniki.' },
+          label: { type: 'text', label: 'Nazwa' },
+          size: { type: 'text', label: 'Rozmiar', placeholder: '215/65 R16' },
+          pressure: { type: 'number', label: 'Ciśnienie', unit: 'bar', min: 1, max: 9 },
+          enabled: { type: 'toggle', label: 'W użyciu', default: true },
+          lastCheck: { type: 'datetime', label: 'Ostatnie sprawdzenie', readOnly: true },
+        },
+      },
     },
     list: { columns: ['make', 'model', 'year', 'plate', 'companyId', 'mass.tyres'], sort: 'make' },
+    views: {
+      requests: { type: 'related', label: 'Zgłoszenia', resource: 'requests', field: 'vehicleId', columns: ['subject', 'status', 'createdAt'], sort: '-createdAt' },
+      costs: {
+        type: 'chart',
+        label: 'Koszty',
+        description: 'Miesięczne koszty serwisu i paliwa (dane wymyślone).',
+        format: 'currency',
+        data: (vehicle) => ({
+          series: [
+            { key: 'service', label: 'Serwis' },
+            { key: 'fuel', label: 'Paliwo' },
+          ],
+          points: (vehicle.costs || []).map((c) => ({ at: c.at, values: { service: c.service, fuel: c.fuel } })),
+        }),
+      },
+      summary: {
+        type: 'table',
+        label: 'Podsumowanie',
+        data: (vehicle) => ({
+          columns: [
+            { key: 'code', label: 'Komplet' },
+            { key: 'size', label: 'Rozmiar' },
+            { key: 'pressure', label: 'Ciśnienie', format: 'number', unit: 'bar' },
+            { key: 'lastCheck', label: 'Sprawdzony', format: 'datetime' },
+          ],
+          rows: (vehicle.tyreSets || []).map((t) => ({ code: t.code, size: t.size, pressure: t.pressure, lastCheck: t.lastCheck })),
+        }),
+      },
+    },
     search: ['make', 'model', 'plate', 'vin'],
     filters: { companyId: true, 'mass.tyres': true, noVin: { label: 'Bez VIN', where: { vin: { $in: [null, ''] } } } },
     actions: {
+      checkTyres: {
+        label: 'Sprawdź komplety',
+        description: 'Sprawdza po kolei każdy komplet opon (pokaz zadania w tle).',
+        background: true,
+        visible: (v) => (v.tyreSets || []).length > 0,
+        run: async (vehicle, _input, ctx) => {
+          const sets = vehicle.tyreSets || [];
+          for (let i = 0; i < sets.length; i++) {
+            if (await ctx.job?.cancelled()) return `Przerwano po ${i} z ${sets.length}.`;
+            await ctx.job?.progress(i, sets.length, `Sprawdzam: ${sets[i].label || sets[i].code}`);
+            await sleep(Number(process.env.DEMO_JOB_DELAY ?? 400));
+            sets[i].lastCheck = new Date();
+          }
+          await vehicle.save();
+          return `Sprawdzono ${sets.length} ${sets.length === 1 ? 'komplet' : 'komplety'}.`;
+        },
+      },
+      fleetReview: {
+        label: 'Przegląd floty',
+        global: true,
+        background: true,
+        run: async (_none, _input, ctx) => {
+          const ids = (await Vehicle.find({ deletedAt: null }, { _id: 1 }).lean()).map((v) => v._id);
+          for (let i = 0; i < ids.length; i++) {
+            if (await ctx.job?.cancelled()) return `Przerwano po ${i} z ${ids.length}.`;
+            await ctx.job?.progress(i, ids.length);
+            await sleep(Number(process.env.DEMO_JOB_DELAY ?? 400) / 4);
+          }
+          return `Przejrzano ${ids.length} pojazdów.`;
+        },
+      },
       transfer: {
         label: 'Przenieś do innej firmy',
         input: { companyId: { type: 'ref', resource: 'companies', label: 'Nowy właściciel', required: true } },
@@ -212,6 +309,10 @@ function createApp(kit = createKit()) {
   app.set('trust proxy', 1);
   app.use('/smtailor', kit.router());
   app.use('/admin', serveAdmin({ api: '/smtailor', title: 'Flota (demo)' }));
+  // Obrazek do pokazu pola „Zdjęcie” (bez zewnętrznych adresów).
+  app.get('/demo/van.svg', (_req, res) => {
+    res.type('image/svg+xml').send('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100"><rect width="160" height="100" fill="#e0e7ff"/><rect x="18" y="34" width="96" height="40" rx="6" fill="#6366f1"/><path d="M114 44h18l12 14v16h-30z" fill="#818cf8"/><circle cx="44" cy="76" r="10" fill="#1e1b4b"/><circle cx="124" cy="76" r="10" fill="#1e1b4b"/></svg>');
+  });
   app.get('/', (_req, res) => res.redirect('/admin/'));
   return { app, kit };
 }

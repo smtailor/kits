@@ -114,7 +114,7 @@ test('cena z kosztu: marża ogólna i kategorii, minimalny zysk, zaokrąglenia',
   assert.equal(priceFromCost(123401, { margin: 0, rounding: '10' }), 124000);
   assert.throws(() => priceFromCost(-1, { margin: 1 }));
   const rules = pricingRules({ margin: 12, minProfit: 25, rounding: 'zl', margin_gpu: 7, margin_cpu: null });
-  assert.deepEqual(rules, { margin: 12, minProfit: 2500, rounding: 'zl', categories: { gpu: 7 } });
+  assert.deepEqual(rules, { margin: 12, basis: 'cost', minProfit: 2500, rounding: 'zl', categories: { gpu: 7 } });
 });
 
 test('klient: klucz w nagłówku, filtr parametrów w adresie, 404 → null, błąd z kodem', async () => {

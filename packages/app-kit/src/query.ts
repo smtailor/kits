@@ -6,6 +6,8 @@ export interface ListQuery {
   view: 'active' | 'trash';
   filters: Record<string, string | Record<string, string>>;
   ids?: string[];
+  /** Rekordy powiązane z innym rekordem: `parent[pole]=id` (zakładka „related”). */
+  parent?: { field: string; id: string };
 }
 
 /**
@@ -41,5 +43,11 @@ export function parseListQuery(url: string, defaults: { pageSize: number; maxPag
   const idsRaw = params.get('ids');
   const ids = idsRaw ? idsRaw.split(',').map((s) => s.trim()).filter(Boolean).slice(0, maxPageSize) : undefined;
 
-  return { q, page, pageSize, sort, view, filters, ...(ids ? { ids } : {}) };
+  let parent: ListQuery['parent'];
+  for (const [key, value] of params) {
+    const match = /^parent\[([^\]]+)\]$/.exec(key);
+    if (match && value.trim()) parent = { field: match[1], id: value.trim() };
+  }
+
+  return { q, page, pageSize, sort, view, filters, ...(ids ? { ids } : {}), ...(parent ? { parent } : {}) };
 }

@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { ApiError } from '../api';
 import { ActionDialog, ConfirmDialog, RESTORE_ACTION, type ActionTarget } from '../components/actions';
 import { FieldInput, FieldValue, changedValues, formPayload, groupBySection, initialForm, type FormState } from '../components/fields';
+import { ActiveJobs } from '../components/jobs';
 import { Badge, Button, ErrorBox, Icon, Spinner } from '../components/ui';
+import { RecordView } from '../components/views';
 import { useLoad, usePanel } from '../context';
-import { Link, navigate } from '../router';
+import { Link, navigate, useLocation } from '../router';
 import type { ActionMeta, Detail, Field, ResourceMeta } from '../types';
 import { AuditList } from './audit';
 
@@ -38,12 +40,13 @@ function FormFields({
                   </div>
                 ) : null
               ) : (
-                <div key={field.key} className={field.type === 'textarea' || field.type === 'json' ? 'span-2' : ''}>
+                <div key={field.key} className={['textarea', 'json', 'tags', 'list'].includes(field.type) ? 'span-2' : ''}>
                   <FieldInput
                     field={field}
                     value={form[field.key]}
                     onChange={(value) => setForm((f) => ({ ...f, [field.key]: value }))}
                     error={errors[field.key]}
+                    errors={errors}
                     autoFocus={gi === 0 && index === 0}
                     refs={detail?.refs}
                   />
@@ -59,8 +62,10 @@ function FormFields({
 
 export function CreatePage({ resource }: { resource: ResourceMeta }) {
   const { api, notify } = usePanel();
+  const { params } = useLocation();
   const fields = resource.fields.filter((f) => !f.readOnly);
-  const [form, setForm] = useState<FormState>(() => initialForm(fields));
+  // Wartości startowe z adresu (`?pole=id`) — tylko pola wyboru rekordu, np. z zakładki „Oferty” części.
+  const [form, setForm] = useState<FormState>(() => initialForm(fields, Object.fromEntries(fields.filter((f) => f.type === 'ref' && params.get(f.key)).map((f) => [f.key, params.get(f.key)]))));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -117,7 +122,8 @@ export function CreatePage({ resource }: { resource: ResourceMeta }) {
 export function RecordPage({ resource, id }: { resource: ResourceMeta; id: string }) {
   const { api, notify } = usePanel();
   const state = useLoad(() => api.get(resource.name, id), [resource.name, id]);
-  const [tab, setTab] = useState<'data' | 'history'>('data');
+  const [tab, setTab] = useState<string>('data');
+  const [viewVersion, setViewVersion] = useState(0);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<FormState>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -211,10 +217,21 @@ export function RecordPage({ resource, id }: { resource: ResourceMeta; id: strin
         ) : null}
       </header>
 
+      <ActiveJobs resource={resource.name} version={viewVersion} onFinish={() => {
+        state.reload();
+        setViewVersion((v) => v + 1);
+        setHistoryVersion((v) => v + 1);
+      }} />
+
       <div className="tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'data'} onClick={() => setTab('data')}>
           Dane
         </button>
+        {(resource.views ?? []).map((view) => (
+          <button key={view.name} type="button" role="tab" aria-selected={tab === `view:${view.name}`} onClick={() => setTab(`view:${view.name}`)} disabled={editing}>
+            {view.label}
+          </button>
+        ))}
         <button type="button" role="tab" aria-selected={tab === 'history'} onClick={() => setTab('history')} disabled={editing}>
           <Icon name="history" /> Historia zmian
         </button>
@@ -253,7 +270,7 @@ export function RecordPage({ resource, id }: { resource: ResourceMeta; id: strin
               {group.section ? <h2 className="section-title">{group.section}</h2> : null}
               <dl className="detail-grid">
                 {group.fields.map((field) => (
-                  <div key={field.key} className={field.type === 'textarea' || field.type === 'json' ? 'span-2' : ''}>
+                  <div key={field.key} className={['textarea', 'json', 'tags', 'list'].includes(field.type) ? 'span-2' : ''}>
                     <dt>{field.label}</dt>
                     <dd>
                       <FieldValue field={field} value={detail.item.values[field.key]} refs={detail.refs} />
@@ -266,6 +283,15 @@ export function RecordPage({ resource, id }: { resource: ResourceMeta; id: strin
         </div>
       ) : null}
 
+      {(resource.views ?? []).map((view) =>
+        tab === `view:${view.name}` ? (
+          <RecordView key={view.name} resource={resource} id={id} view={view} version={viewVersion} onChange={() => {
+            state.reload();
+            setHistoryVersion((v) => v + 1);
+          }} />
+        ) : null,
+      )}
+
       {tab === 'history' ? (
         <div className="card">
           <AuditList key={historyVersion} query={`?resource=${encodeURIComponent(resource.name)}&recordId=${encodeURIComponent(id)}&pageSize=50`} showWhere={false} />
@@ -277,11 +303,17 @@ export function RecordPage({ resource, id }: { resource: ResourceMeta; id: strin
           resource={resource}
           action={running.action}
           target={running.target}
-          onClose={() => setRunning(null)}
+          onClose={() => {
+            // Zadanie w tle trwa dalej: po zamknięciu okna jego pasek pokazuje się nad zakładkami.
+            if (running.action.background) setViewVersion((v) => v + 1);
+            setRunning(null);
+          }}
           onDone={(output) => {
+            if (output.job) return;
             if (output.item) state.replace(output.item);
             else state.reload();
             setHistoryVersion((v) => v + 1);
+            setViewVersion((v) => v + 1);
           }}
         />
       ) : null}

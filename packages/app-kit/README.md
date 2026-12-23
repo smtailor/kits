@@ -140,6 +140,27 @@ Gdy czegoś brakuje, start kończy się czytelnym błędem z nazwami zmiennych, 
 | `toggle`           | przełącznik                   |                                                                    |
 | `ref`              | wybór rekordu innego zasobu   | `resource`; identyfikator zapisany tekstem zostaje tekstem         |
 | `json`             | podgląd (tylko odczyt)        |                                                                    |
+| `tags`             | lista fraz, każda w linii     | tablica tekstów, bez pustych i bez powtórek (wielkość liter bez znaczenia); `maxItems`, `maxLength`, `pattern` dla każdej frazy |
+| `image`            | adres zdjęcia z podglądem     | adres `http(s)://`                                                 |
+| `list`             | wiersze z polami (np. podwarianty) | `fields` (pola wiersza, bez zagnieżdżeń), `itemKey` (unikalny klucz wiersza), `itemLabel`, `maxItems`; pole wiersza może mieć `default` |
+
+**Lista wierszy.** Wiersz z tym samym `itemKey` po zapisie z panelu zachowuje to, czego panel nie zna: dane spoza `fields` i pola `readOnly` (np. ostatnia cena ustawiana przez program). Błąd w wierszu wraca przy polu (`fields['warianty.2.klucz']`) i jako zbiorczy komunikat (`fields.warianty`).
+
+```js
+variants: {
+  type: 'list',
+  label: 'Podwarianty',
+  itemKey: 'key',
+  itemLabel: 'label',
+  fields: {
+    key: { type: 'text', label: 'Klucz', required: true, pattern: /^[a-z0-9-]+$/ },
+    label: { type: 'text', label: 'Nazwa' },
+    queries: { type: 'tags', label: 'Frazy wyszukiwania' },
+    enabled: { type: 'toggle', label: 'Włączony', default: true },
+    lastPrice: { type: 'number', label: 'Ostatnia cena', unit: 'zł', readOnly: true },
+  },
+},
+```
 
 Wspólne opcje: `label`, `help`, `placeholder`, `required`, `readOnly`, `createOnly`, `section`, `sensitive` (wartość zamaskowana w dzienniku). Klucz może być ścieżką w podschemacie (`'masy.opony'`). Pola spoza `fields` nie trafiają do panelu, a pól ukrytych w modelu (`select: false`, np. hasła) nie da się opisać.
 
@@ -164,6 +185,7 @@ kit.defineResource('nazwa', {
   defaults: { … },               // wartości startowe nowego rekordu (też funkcja ctx => …)
   hooks: { beforeSave, afterSave, beforeDelete, afterDelete },
   actions: { … },
+  views: { … },                  // zakładki na stronie rekordu (niżej)
   menu: { group: 'Sprzedaż', order: 10, hidden: false },
 });
 ```
@@ -171,6 +193,46 @@ kit.defineResource('nazwa', {
 **Hooki.** `beforeSave(zmiany, ctx, rekord | null)` może zmienić `zmiany` albo przerwać zapis przez `throw kit.userError('Komunikat', { pole: 'Błąd przy polu' })`. Komunikat zobaczy osoba w panelu.
 
 **Akcje.** Opcje to `label`, `run(rekord, input, ctx)`, `input` (pola mini-formularza), `confirm`, `bulk` (wiele rekordów naraz), `global` (bez rekordu), `danger`, `inTrash`, `level` i `visible(rekord, ctx)`. `run` zwraca tekst albo `{ message, secret: { label, value } }`. `secret` panel pokaże raz, z przyciskiem „Kopiuj” (np. hasło tymczasowe), i nie trafia ono do dziennika. Zmiany rekordu wykonane w akcji trafiają do dziennika automatycznie, a `ctx.log('…')` dopisuje komentarz.
+
+**Akcje w tle.** Z `background: true` akcja od razu oddaje numer zadania, a panel pokazuje pasek postępu z przyciskiem „Przerwij” (także po zamknięciu okna i u innych osób, nad listą i nad rekordem). W `run` jest `ctx.job`:
+
+```js
+search: {
+  label: 'Szukaj ofert',
+  background: true,
+  run: async (part, input, ctx) => {
+    for (const [i, source] of sources.entries()) {
+      if (await ctx.job.cancelled()) return 'Przerwano.';
+      await ctx.job.progress(i, sources.length, `Szukam: ${source.name}`);
+      await source.search(part);
+    }
+    return 'Znaleziono 42 oferty.';
+  },
+},
+```
+
+Postęp zapisuje się najwyżej raz na sekundę. Zadanie, które przestało dawać znaki życia (np. restart serwera), panel pokazuje jako przerwane. Błąd spoza `kit.userError` osoba widzi jako „Błąd serwera”, a szczegóły zostają w logach. Akcja zbiorcza w tle liczy postęp sama, rekord po rekordzie. Zadania znikają po 30 dniach.
+
+**Zakładki rekordu (`views`).** Obok „Dane” i „Historia zmian”:
+
+```js
+views: {
+  // Rekordy innego zasobu wskazujące na ten (pole `ref`), z jego akcjami zbiorczymi i globalnymi.
+  offers: { type: 'related', label: 'Oferty', resource: 'offers', field: 'part', columns: ['title', 'price'], sort: '-price', pageSize: 20 },
+  // Wykres liniowy w czasie, jedna oś. Brak wartości (null) przerywa linię.
+  history: {
+    type: 'chart', label: 'Historia cen', format: 'currency', // currency = złote; też 'number' z `unit` albo 'percent'
+    data: async (part) => ({
+      series: [{ key: 'median', label: 'Mediana' }, { key: 'safe', label: 'Cena bezpieczna' }],
+      points: (await Search.find({ part: part._id })).map((s) => ({ at: s.createdAt, values: { median: s.median, safe: s.safe } })),
+    }),
+  },
+  // Tabela liczona w locie.
+  variants: { type: 'table', label: 'Ceny wariantów', data: (part) => ({ columns: [{ key: 'name', label: 'Wariant' }, { key: 'price', label: 'Cena', format: 'currency' }], rows: [...] }) },
+},
+```
+
+Zakładka `related` widać tylko z prawem odczytu tamtego zasobu. Globalna akcja tamtego zasobu dostaje pole `ref` do tego rekordu wypełnione z góry, a „Dodaj” otwiera formularz z wypełnionym `field`.
 
 ## Ustawienia i liczby
 
@@ -265,6 +327,7 @@ await kit.shop.pushPrices();
   - `kit.shop.priceList()` pokazuje, co poszłoby do sklepu.
   - `pushPrices()` wysyła ceny partiami po 2000.
   - Zaokrąglenia: `none`, `zl` (do pełnych złotych w górę), `99` (…,99 zł), `9` (…9 zł), `10` (do dziesiątek).
+  - Marża liczona (`basis`): `cost` — narzut na koszt (85 zł + 15% = 97,75 zł); `price` — udział w cenie sprzedaży (85 zł przy 15% → 100 zł, bo 15% ze 100 zł to marża). Ustawienia z `pricingSettings()` mają pole „Marża liczona”.
 - **Powiadomienia.**
   - Trafiają na `POST /smtailor/shop/events`.
   - Zdarzenia: `order.created`, `order.paid`, `order.expired`, `order.cancelled`, `order.fulfillment`.
@@ -294,12 +357,15 @@ await kit.shop.pushPrices();
 | `GET /env`                                        | opis zmiennych bez wartości (dla SMTailor i właściciela) |
 | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/password` | logowanie |
 | `GET /admin/_manifest`                            | opis panelu dla zalogowanej osoby           |
-| `GET /admin/:zasób`                               | lista: `q`, `filter[pole]`, `filter[pole][gte]`, `sort`, `page`, `pageSize`, `view=trash` |
+| `GET /admin/:zasób`                               | lista: `q`, `filter[pole]`, `filter[pole][gte]`, `parent[pole]=id`, `sort`, `page`, `pageSize`, `view=trash` |
 | `POST /admin/:zasób`                              | dodanie                                     |
 | `GET` / `PATCH` / `DELETE /admin/:zasób/:id`      | szczegóły, edycja, usunięcie (do kosza)     |
 | `POST /admin/:zasób/:id/actions/:akcja`           | akcja na rekordzie                          |
 | `POST /admin/:zasób/_actions/:akcja`              | akcja zbiorcza (`ids`) albo globalna        |
 | `GET /admin/:zasób/_lookup`                       | wybór rekordu dla pola `ref`                |
+| `GET /admin/:zasób/:id/views/:zakładka`           | dane wykresu albo tabeli zakładki           |
+| `GET /admin/:zasób/_jobs?active=1`                | zadania w tle zasobu (trwające)             |
+| `GET /admin/_jobs/:id`, `POST /admin/_jobs/:id/cancel` | stan zadania, przerwanie               |
 | `GET /admin/_settings`, `PATCH /admin/_settings/:grupa` | ustawienia                            |
 | `GET /admin/_metrics`, `GET /admin/_audit`        | liczby, dziennik zmian                      |
 | `POST /shop/events`                               | powiadomienia sklepu SMTailor (przepustka zdarzenia) |

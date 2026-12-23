@@ -43,6 +43,9 @@ const COMPATIBLE: Record<string, string[]> = {
   toggle: ['Boolean'],
   ref: ['ObjectId', 'String', 'Number', 'UUID'],
   json: ['Mixed', 'Array', 'Embedded', 'Map', 'Subdocument', 'DocumentArray'],
+  tags: ['Array', 'Mixed'],
+  image: ['String'],
+  list: ['Array', 'DocumentArray', 'Mixed'],
 };
 
 function storageOf(instance: string | undefined): NormalizedField['storage'] {
@@ -93,6 +96,22 @@ export function checkResources(resources: Map<string, NormalizedResource>): { er
     for (const field of resource.fields.values()) checkField(field, `${resource.name}.${field.key}`, true);
     for (const action of resource.actions.values()) {
       for (const field of action.input) checkField(field, `${resource.name}.actions.${action.name}.input.${field.key}`, false);
+    }
+
+    for (const view of resource.views.values()) {
+      if (view.def.type !== 'related') continue;
+      const where = `${resource.name}.views.${view.name}`;
+      const target = resources.get(view.def.resource);
+      if (!target) {
+        errors.push(`${where}: nie ma zasobu „${view.def.resource}”${suggestion(view.def.resource, names)}`);
+        continue;
+      }
+      const field = target.fields.get(view.def.field);
+      if (!field) errors.push(`${where}: w zasobie „${target.name}” nie ma pola „${view.def.field}”${suggestion(view.def.field, [...target.fields.keys()])}`);
+      else if (field.type !== 'ref' || field.resource !== resource.name) errors.push(`${where}: pole „${target.name}.${view.def.field}” ma być typu ref z resource: '${resource.name}'`);
+      for (const column of view.def.columns || []) {
+        if (!target.fields.has(column)) errors.push(`${where}.columns: w zasobie „${target.name}” nie ma pola „${column}”`);
+      }
     }
 
     if (resource.softDelete) {

@@ -7,6 +7,7 @@ import { ResourceService } from './data';
 import { DefinitionError, userError } from './errors';
 import { publicField } from './fields';
 import { internalModels, type InternalModels } from './internal-models';
+import { JobRunner } from './jobs';
 import { Metrics, type MetricDef } from './metrics';
 import { DEFAULT_LEVELS, normalizeResource, type NormalizedResource, type ResourceDef } from './resource';
 import { buildRouter } from './router';
@@ -201,7 +202,7 @@ export class Kit {
     problems.push(...errors);
     this.problems.splice(0, this.problems.length, ...problems);
     for (const warning of warnings) this.logger.warn(`[smtailor] ⚠ ${warning}`);
-    this.service = new ResourceService(this.mongoose, this.resources, this.audit);
+    this.service = new ResourceService(this.mongoose, this.resources, this.audit, new JobRunner(() => this.models, () => this.audit, this.logger));
   }
 
   /** Sprawdza opis panelu bez uruchamiania serwera (np. w CI). */
@@ -312,7 +313,30 @@ export class Kit {
             bulk: Boolean(a.bulk),
             global: Boolean(a.global),
             danger: Boolean(a.danger),
+            background: Boolean(a.background),
           })),
+        views: [...r.views.values()]
+          .filter(({ def }) => def.type !== 'related' || (this.resources.has(def.resource) && service.can(this.resources.get(def.resource)!, 'read', ctx)))
+          .map(({ name, def }) =>
+          def.type === 'related'
+            ? {
+                name,
+                type: def.type,
+                label: def.label,
+                resource: def.resource,
+                field: def.field,
+                ...(def.columns ? { columns: def.columns } : {}),
+                ...(def.sort ? { sort: def.sort } : {}),
+                pageSize: Math.min(100, Math.max(1, def.pageSize ?? 10)),
+              }
+            : {
+                name,
+                type: def.type,
+                label: def.label,
+                ...(def.description ? { description: def.description } : {}),
+                ...(def.type === 'chart' ? { format: def.format ?? 'number', ...(def.unit ? { unit: def.unit } : {}) } : {}),
+              },
+        ),
         can: { create: can(r, 'create'), update: can(r, 'update'), delete: can(r, 'delete') },
         menu: r.menu,
       }));

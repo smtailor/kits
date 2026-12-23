@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ActionDialog, type ActionTarget } from '../components/actions';
 import { FieldInput, FieldValue } from '../components/fields';
+import { ActiveJobs } from '../components/jobs';
 import { Badge, Button, Empty, ErrorBox, Icon, Spinner } from '../components/ui';
 import { useLoad, usePanel } from '../context';
 import { displayText, plural } from '../format';
@@ -82,6 +83,7 @@ export function ListPage({ resource }: { resource: ResourceMeta }) {
   const [running, setRunning] = useState<{ action: ActionMeta; target: ActionTarget } | null>(null);
   const [showFilters, setShowFilters] = useState(() => filterKeys(params).length > 0);
   const [q, setQ] = useState(params.get('q') ?? '');
+  const [jobsVersion, setJobsVersion] = useState(0);
 
   const trash = params.get('view') === 'trash';
   const activeFilters = filterKeys(params).length;
@@ -139,6 +141,8 @@ export function ListPage({ resource }: { resource: ResourceMeta }) {
           ) : null}
         </div>
       </header>
+
+      <ActiveJobs resource={resource.name} version={jobsVersion} onFinish={state.reload} />
 
       <div className="toolbar">
         {resource.search ? (
@@ -304,10 +308,13 @@ export function ListPage({ resource }: { resource: ResourceMeta }) {
           resource={resource}
           action={running.action}
           target={running.target}
-          onClose={() => setRunning(null)}
-          onDone={() => {
+          onClose={() => {
+            if (running.action.background) setJobsVersion((v) => v + 1);
+            setRunning(null);
+          }}
+          onDone={(output) => {
             setSelected(new Set());
-            state.reload();
+            if (!output.job) state.reload();
           }}
         />
       ) : null}

@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const { chromium } = require('playwright');
-const { createApp } = require('./app.js');
+const { createApp, Vehicle, Request } = require('./app.js');
 const { seed } = require('./seed.js');
 
 let memory;
@@ -226,5 +226,92 @@ test('panel na telefonie: menu wysuwane', { timeout: 60_000 }, async () => {
   await page.getByRole('button', { name: 'Menu' }).click();
   await page.waitForTimeout(300);
   await shot(page, '08-telefon-menu');
+  assert.deepEqual(page.errors, []);
+});
+
+test('nowe elementy panelu: frazy, zdjęcie, lista wierszy, zakładki, wykres, zadania w tle', { timeout: 120_000 }, async () => {
+  const page = await newPage();
+  await login(page, 'owner@example.com', 'haslo-wlasciciela-demo');
+
+  // Pojazd ze zgłoszeniem i dwoma kompletami opon.
+  const requested = (await Request.find({ vehicleId: { $ne: null } }).lean()).map((r) => r.vehicleId);
+  const vehicle = await Vehicle.findOne({ _id: { $in: requested }, 'tyreSets.1': { $exists: true }, deletedAt: null }).lean();
+  assert.ok(vehicle, 'jest pojazd ze zgłoszeniem i dwoma kompletami');
+  await page.goto(`${base}/admin/r/vehicles/${vehicle._id}`);
+  await page.getByRole('tab', { name: 'Dane' }).waitFor();
+  await page.locator('.chip', { hasText: 'dostawczy' }).waitFor();
+  assert.equal(await page.locator('.table-compact tbody tr').count(), 2);
+
+  // Edycja: frazy bez powtórek, zdjęcie, błąd przy polu wiersza, nowy wiersz przesunięty wyżej.
+  await page.getByRole('button', { name: 'Edytuj' }).click();
+  await page.getByLabel('Słowa kluczowe').fill('dostawczy\nchłodnia\nDostawczy\n');
+  await page.getByLabel('Zdjęcie').fill(`${base}/demo/van.svg`);
+  await page.locator('.image-input img').waitFor();
+  const rows = page.locator('.list-row');
+  await rows.nth(0).getByRole('textbox', { name: /^Ciśnienie/ }).fill('3,5');
+  await page.getByRole('button', { name: 'Dodaj pozycję' }).click();
+  assert.equal(await rows.count(), 3);
+  await rows.nth(2).getByRole('textbox', { name: /^Kod/ }).fill('ZŁY KOD');
+  await page.getByRole('button', { name: 'Zapisz zmiany' }).click();
+  await rows.nth(2).locator('.field-error', { hasText: 'Małe litery' }).waitFor();
+  assert.equal(await rows.nth(0).locator('.field-error').count(), 0, 'błąd tylko przy złym polu');
+  await shot(page, '09-lista-wierszy-blad');
+  await rows.nth(2).getByRole('textbox', { name: /^Kod/ }).fill('zapas');
+  await rows.nth(2).getByRole('textbox', { name: /^Nazwa/ }).fill('Zapasowe');
+  await page.getByRole('button', { name: 'Przesuń wyżej: Zapasowe' }).click();
+  await page.getByRole('button', { name: 'Zapisz zmiany' }).click();
+  await toast(page, 'Zapisano zmiany.');
+  await page.locator('.chip', { hasText: 'chłodnia' }).waitFor();
+  const saved = await Vehicle.findById(vehicle._id).lean();
+  assert.deepEqual(saved.keywords, ['dostawczy', 'chłodnia']);
+  assert.deepEqual(saved.tyreSets.map((t) => t.code), ['lato', 'zapas', 'zima']);
+  assert.equal(saved.tyreSets[0].pressure, 3.5);
+  assert.deepEqual(saved.tyreSets[0].internal, { supplier: 'demo' }, 'dane spoza opisu zostają');
+  await shot(page, '10-pojazd-dane');
+
+  // Zakładki: powiązane zgłoszenia, wykres z przerwą i tabelą, tabela z danymi.
+  await page.getByRole('tab', { name: 'Zgłoszenia' }).click();
+  await page.locator('.related tbody tr').first().waitFor();
+  assert.equal(await page.locator('.related').getByRole('button', { name: 'Dodaj' }).count(), 0, 'zgłoszeń nie dodaje się z panelu');
+  await page.getByRole('tab', { name: 'Koszty' }).click();
+  const plot = page.locator('.chart-plot svg');
+  await plot.waitFor();
+  const paths = await page.locator('.chart-plot path').evaluateAll((els) => els.map((el) => (el.getAttribute('d').match(/M/g) || []).length));
+  assert.deepEqual(paths, [1, 2], 'brak wartości przerywa linię paliwa');
+  const box = await plot.boundingBox();
+  await page.mouse.move(box.x + box.width * 0.3, box.y + 120);
+  await page.locator('.chart-tip', { hasText: 'Serwis' }).waitFor();
+  await shot(page, '11-wykres');
+  await page.getByRole('button', { name: 'Pokaż tabelę' }).click();
+  assert.equal(await page.locator('.chart tbody tr').count(), 10);
+  await page.getByRole('tab', { name: 'Podsumowanie' }).click();
+  await page.locator('.card tbody tr', { hasText: 'zapas' }).waitFor();
+
+  // Zadanie w tle: postęp, przerwanie, ponowne uruchomienie i pasek po zamknięciu okna.
+  process.env.DEMO_JOB_DELAY = '2000';
+  await page.getByRole('button', { name: 'Sprawdź komplety' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('.job-foot', { hasText: 'z 3' }).waitFor();
+  await shot(page, '12-zadanie');
+  await dialog.getByRole('button', { name: 'Przerwij' }).click();
+  await toast(page, 'Przerwano po');
+  await dialog.locator('.badge', { hasText: 'Przerwane' }).waitFor();
+  await dialog.getByRole('button', { name: 'Zamknij' }).click();
+  process.env.DEMO_JOB_DELAY = '500';
+  await page.getByRole('button', { name: 'Sprawdź komplety' }).click();
+  await dialog.locator('.job', { hasText: 'Trwa' }).waitFor();
+  await dialog.getByRole('button', { name: 'Zamknij' }).click();
+  await page.locator('.jobs .job', { hasText: 'Sprawdź komplety' }).waitFor();
+  await page.locator('.jobs').waitFor({ state: 'detached', timeout: 15_000 });
+  await page.locator('.card tbody tr', { hasText: 'zima' }).locator('td', { hasText: '2' }).last().waitFor();
+  const checked = await Vehicle.findById(vehicle._id).lean();
+  assert.ok(checked.tyreSets.every((t) => t.lastCheck), 'po zadaniu każdy komplet ma datę sprawdzenia');
+
+  // Akcja w tle bez rekordu, z listy.
+  process.env.DEMO_JOB_DELAY = '40';
+  await nav(page, 'Pojazdy');
+  await page.getByRole('button', { name: 'Przegląd floty' }).click();
+  await toast(page, 'Przejrzano');
+  delete process.env.DEMO_JOB_DELAY;
   assert.deepEqual(page.errors, []);
 });

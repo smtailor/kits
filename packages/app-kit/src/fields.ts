@@ -12,9 +12,15 @@ export type FieldType =
   | 'select'
   | 'toggle'
   | 'ref'
-  | 'json';
+  | 'json'
+  | 'tags'
+  | 'image'
+  | 'list';
 
-export const FIELD_TYPES: readonly FieldType[] = ['text', 'textarea', 'email', 'url', 'phone', 'number', 'date', 'datetime', 'select', 'toggle', 'ref', 'json'];
+export const FIELD_TYPES: readonly FieldType[] = ['text', 'textarea', 'email', 'url', 'phone', 'number', 'date', 'datetime', 'select', 'toggle', 'ref', 'json', 'tags', 'image', 'list'];
+
+/** Typy pól dozwolone w wierszu listy (`list.fields`). */
+export const LIST_ITEM_TYPES: readonly FieldType[] = ['text', 'textarea', 'email', 'url', 'phone', 'number', 'date', 'datetime', 'select', 'toggle', 'tags', 'image'];
 
 export type SelectOptions = Record<string, string> | ReadonlyArray<string | { value: string; label: string }>;
 
@@ -45,6 +51,19 @@ export interface FieldDef {
   options?: SelectOptions;
   /** Dla `ref`: nazwa zasobu, na który wskazuje pole. */
   resource?: string;
+  /** Dla `list`: pola jednego wiersza (bez `ref`, `json` i zagnieżdżonych list). */
+  fields?: Record<string, FieldDef>;
+  /**
+   * Dla `list`: pole wiersza, które go identyfikuje (np. `key`). Przy zapisie wiersz o tym samym
+   * kluczu zachowuje dane spoza opisu i pola tylko do odczytu (np. ceny liczone przez aplikację).
+   */
+  itemKey?: string;
+  /** Dla `list`: pole pokazywane jako tytuł wiersza. */
+  itemLabel?: string;
+  /** Dla `list` i `tags`: najwięcej pozycji. */
+  maxItems?: number;
+  /** Wartość startowa w nowym wierszu listy (np. `true` dla „Włączony”). */
+  default?: unknown;
 }
 
 export interface NormalizedField {
@@ -68,6 +87,11 @@ export interface NormalizedField {
   patternMessage?: string;
   options?: { value: string; label: string }[];
   resource?: string;
+  fields?: NormalizedField[];
+  itemKey?: string;
+  itemLabel?: string;
+  maxItems?: number;
+  default?: unknown;
   /** Jak wartość jest zapisana w bazie (z modelu Mongoose): wpływa na rzutowanie id. */
   storage?: 'objectId' | 'string' | 'number' | 'other';
 }
@@ -103,13 +127,22 @@ export function normalizeField(key: string, def: FieldDef): NormalizedField {
     ...(def.patternMessage ? { patternMessage: def.patternMessage } : {}),
     ...(def.options ? { options: normalizeOptions(def.options) } : {}),
     ...(def.resource ? { resource: def.resource } : {}),
+    ...(def.type === 'list' ? { fields: Object.entries(def.fields || {}).map(([k, d]) => normalizeField(k, d)) } : {}),
+    ...(def.itemKey ? { itemKey: def.itemKey } : {}),
+    ...(def.itemLabel ? { itemLabel: def.itemLabel } : {}),
+    ...(def.maxItems !== undefined ? { maxItems: def.maxItems } : {}),
+    ...(def.default !== undefined ? { default: def.default } : {}),
   };
 }
 
 /** Opis pola dla panelu (bez funkcji, RegExp jako tekst). */
-export function publicField(field: NormalizedField) {
-  const { pattern, storage: _storage, ...rest } = field;
-  return { ...rest, ...(pattern ? { pattern: { source: pattern.source, flags: pattern.flags } } : {}) };
+export function publicField(field: NormalizedField): Record<string, unknown> {
+  const { pattern, storage: _storage, fields, ...rest } = field;
+  return {
+    ...rest,
+    ...(pattern ? { pattern: { source: pattern.source, flags: pattern.flags } } : {}),
+    ...(fields ? { fields: fields.map(publicField) } : {}),
+  };
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -138,6 +171,9 @@ export function coerceValue(field: NormalizedField, raw: unknown): unknown {
     throw new FieldProblem('Wybierz tak albo nie.');
   }
 
+  if (field.type === 'tags') return coerceTags(field, raw);
+  if (field.type === 'list') return coerceList(field, raw);
+
   if (isEmpty(raw)) {
     if (field.required) throw new FieldProblem('To pole jest wymagane.');
     if (['text', 'textarea', 'phone'].includes(field.type) && typeof raw === 'string') return '';
@@ -149,14 +185,15 @@ export function coerceValue(field: NormalizedField, raw: unknown): unknown {
     case 'textarea':
     case 'phone':
     case 'email':
-    case 'url': {
+    case 'url':
+    case 'image': {
       if (typeof raw !== 'string' && typeof raw !== 'number') throw new FieldProblem('Wpisz tekst.');
       const value = field.type === 'textarea' ? String(raw).replace(/\r\n/g, '\n').trimEnd() : String(raw).trim();
       if (field.minLength !== undefined && value.length < field.minLength) throw new FieldProblem(`Wpisz co najmniej ${field.minLength} znaków.`);
       if (field.maxLength !== undefined && value.length > field.maxLength) throw new FieldProblem(`Wpisz co najwyżej ${field.maxLength} znaków.`);
       if (field.type === 'email' && !EMAIL.test(value)) throw new FieldProblem('To nie wygląda na adres e-mail.');
       if (field.type === 'phone' && !PHONE.test(value)) throw new FieldProblem('Wpisz numer telefonu, np. +48 600 100 200.');
-      if (field.type === 'url') {
+      if (field.type === 'url' || field.type === 'image') {
         let ok = false;
         try {
           ok = ['http:', 'https:'].includes(new URL(value).protocol);
@@ -201,8 +238,126 @@ export function coerceValue(field: NormalizedField, raw: unknown): unknown {
   }
 }
 
+/** Lista krótkich tekstów (np. frazy wyszukiwania): tablica albo tekst z pozycjami w osobnych liniach. */
+function coerceTags(field: NormalizedField, raw: unknown): string[] {
+  const items = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/\r?\n/) : raw === null || raw === undefined ? [] : null;
+  if (!items) throw new FieldProblem('Podaj listę tekstów.');
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (item === null || item === undefined) continue;
+    if (typeof item !== 'string' && typeof item !== 'number') throw new FieldProblem('Każda pozycja ma być tekstem.');
+    const value = String(item).trim();
+    if (!value) continue;
+    if (field.maxLength !== undefined && value.length > field.maxLength) throw new FieldProblem(`Pozycja „${value.slice(0, 30)}” ma więcej niż ${field.maxLength} znaków.`);
+    if (field.pattern) {
+      field.pattern.lastIndex = 0;
+      if (!field.pattern.test(value)) throw new FieldProblem(field.patternMessage ?? `Pozycja „${value.slice(0, 30)}” ma niepoprawny format.`);
+    }
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(value);
+  }
+  if (field.required && !out.length) throw new FieldProblem('Dodaj co najmniej jedną pozycję.');
+  if (field.maxItems !== undefined && out.length > field.maxItems) throw new FieldProblem(`Najwięcej ${field.maxItems} pozycji.`);
+  return out;
+}
+
+/** Problem w wierszu listy: `fields` mówi, które pole którego wiersza. */
+export class ListProblem extends FieldProblem {
+  constructor(
+    message: string,
+    readonly rows: Record<number, Record<string, string>>,
+  ) {
+    super(message);
+  }
+}
+
+/** Wiersze listy (np. podwarianty). Pola tylko do odczytu są pomijane — uzupełnia je `mergeListRows`. */
+function coerceList(field: NormalizedField, raw: unknown): Record<string, unknown>[] {
+  if (raw === null || raw === undefined || raw === '') {
+    if (field.required) throw new FieldProblem('Dodaj co najmniej jedną pozycję.');
+    return [];
+  }
+  if (!Array.isArray(raw)) throw new FieldProblem('Podaj listę pozycji.');
+  if (field.maxItems !== undefined && raw.length > field.maxItems) throw new FieldProblem(`Najwięcej ${field.maxItems} pozycji.`);
+  if (field.required && !raw.length) throw new FieldProblem('Dodaj co najmniej jedną pozycję.');
+  const rows: Record<string, unknown>[] = [];
+  const problems: Record<number, Record<string, string>> = {};
+  const keys = new Set<string>();
+  raw.forEach((item, index) => {
+    if (!isPlainObject(item)) {
+      problems[index] = { _row: 'Niepoprawna pozycja.' };
+      return;
+    }
+    const row: Record<string, unknown> = {};
+    for (const sub of field.fields || []) {
+      if (sub.readOnly) continue;
+      try {
+        row[sub.key] = coerceValue(sub, item[sub.key]);
+      } catch (error) {
+        if (!(error instanceof FieldProblem)) throw error;
+        (problems[index] ||= {})[sub.key] = error.message;
+      }
+    }
+    if (field.itemKey && !problems[index]?.[field.itemKey]) {
+      const key = String(row[field.itemKey] ?? '').trim().toLowerCase();
+      if (!key) (problems[index] ||= {})[field.itemKey] = 'To pole jest wymagane.';
+      else if (keys.has(key)) (problems[index] ||= {})[field.itemKey] = 'Ta wartość powtarza się w innej pozycji.';
+      keys.add(key);
+    }
+    rows.push(row);
+  });
+  const first = Object.entries(problems)[0];
+  if (first) {
+    const [index, fields] = first;
+    const [key, message] = Object.entries(fields)[0];
+    const label = field.fields?.find((f) => f.key === key)?.label;
+    throw new ListProblem(`Pozycja ${Number(index) + 1}${label ? `, ${label}` : ''}: ${message}`, problems);
+  }
+  return rows;
+}
+
+/**
+ * Wiersze listy po edycji: wiersz o tym samym kluczu (`itemKey`) zachowuje dane spoza opisu
+ * i pola tylko do odczytu z bazy; nowe wiersze dostają tylko to, co przyszło z panelu.
+ */
+export function mergeListRows(field: NormalizedField, before: unknown, rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  if (!field.itemKey || !Array.isArray(before)) return rows;
+  // Wiersze z bazy jako zwykłe obiekty (poddokumenty Mongoose mają własne `toObject`).
+  const asPlain = (row: unknown): Record<string, unknown> | null => {
+    if (!row || typeof row !== 'object') return null;
+    const withToObject = row as { toObject?: (options?: unknown) => Record<string, unknown> };
+    return typeof withToObject.toObject === 'function' ? withToObject.toObject({ depopulate: true }) : { ...(row as Record<string, unknown>) };
+  };
+  const byKey = new Map<string, Record<string, unknown>>();
+  for (const row of before) {
+    const plainRow = asPlain(row);
+    if (plainRow) byKey.set(String(plainRow[field.itemKey] ?? '').trim().toLowerCase(), plainRow);
+  }
+  return rows.map((row) => {
+    const old = byKey.get(String(row[field.itemKey!] ?? '').trim().toLowerCase());
+    return old ? { ...old, ...row } : row;
+  });
+}
+
 /** Wartość z bazy w postaci do JSON. */
 export function serializeValue(field: NormalizedField | undefined, value: unknown): unknown {
+  if (field?.type === 'tags') return Array.isArray(value) ? value.map((v) => String(v)) : [];
+  if (field?.type === 'list') {
+    if (!Array.isArray(value)) return [];
+    return value.map((row) => {
+      const source = row && typeof (row as { toObject?: unknown }).toObject === 'function' ? (row as { toObject: () => unknown }).toObject() : row;
+      const plainRow = (toPlainJson(source) as Record<string, unknown> | null) || {};
+      return Object.fromEntries(
+        (field.fields || []).map((sub) => {
+          const value = serializeValue(sub, plainRow[sub.key]);
+          return [sub.key, sub.type === 'date' && typeof value === 'string' ? value.slice(0, 10) : value];
+        }),
+      );
+    });
+  }
   if (value === undefined) return null;
   if (value === null) return null;
   if (value instanceof Date) {

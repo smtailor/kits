@@ -2,7 +2,8 @@ export { smtailor, Kit, CONTRACT, ACCOUNTS_RESOURCE, type KitOptions } from './k
 export { userError, KitError, DefinitionError } from './errors';
 export { SmtailorPasses, type SmtailorOptions, type SmtailorPass } from './smtailor';
 export type { FieldDef, FieldType, SelectOptions } from './fields';
-export type { ResourceDef, ActionDef, ActionResult, ResourceHooks, NamedFilterDef, Where } from './resource';
+export type { ResourceDef, ActionDef, ActionResult, ResourceHooks, NamedFilterDef, Where, ViewDef, ChartData, TableData } from './resource';
+export type { PublicJob, JobStatus } from './jobs';
 export type { SettingsDef, SettingsChangeHandler } from './settings';
 export {
   ShopClient,
@@ -13,6 +14,7 @@ export {
   pricingSettings,
   pricingRules,
   ROUNDING_OPTIONS,
+  MARGIN_BASIS_OPTIONS,
   SHOP_API_PATH,
   SHOP_EVENT_TYPES,
   type ShopClientOptions,
@@ -38,7 +40,7 @@ export { KitShop, pushSummary, type KitShopOptions, type CostItem, type PricingO
 export { bodyHash } from './smtailor';
 export { SITE_CONTRACT, checkSiteContent, type SiteOptions } from './site';
 export type { MetricDef } from './metrics';
-export type { Actor, Ctx, Level, AccessRule } from './types';
+export type { Actor, Ctx, Level, AccessRule, JobHandle } from './types';
 export {
   defineEnv,
   describeEnv,

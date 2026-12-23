@@ -2,6 +2,7 @@ import type { Connection, Model, Mongoose } from 'mongoose';
 
 /** Kolekcje app-kit w bazie projektu. Nazwy z przedrostkiem `smtailor_`, żeby nie mieszały się z danymi aplikacji. */
 export interface InternalModels {
+  Job: Model<any>;
   Admin: Model<any>;
   Session: Model<any>;
   Audit: Model<any>;
@@ -114,7 +115,31 @@ export function internalModels(mongoose: Mongoose, connection: Connection, optio
   );
   shopEventSchema.index({ receivedAt: 1 }, { expireAfterSeconds: 30 * 86400 });
 
+  // Akcje w tle (`background: true`): postęp, wynik, prośba o przerwanie; 30 dni.
+  const jobSchema = new Schema(
+    {
+      resource: { type: String, index: true },
+      action: String,
+      label: String,
+      recordId: { type: String, default: null },
+      recordTitle: { type: String, default: null },
+      count: { type: Number, default: null },
+      status: { type: String, enum: ['running', 'done', 'failed', 'cancelled'], default: 'running' },
+      done: { type: Number, default: 0 },
+      total: { type: Number, default: null },
+      message: { type: String, default: '' },
+      cancelRequested: { type: Boolean, default: false },
+      actor: { id: String, name: String, via: String },
+      startedAt: { type: Date, default: Date.now },
+      heartbeatAt: { type: Date, default: Date.now },
+      finishedAt: { type: Date, default: null },
+    },
+    { versionKey: false },
+  );
+  jobSchema.index({ startedAt: 1 }, { expireAfterSeconds: 30 * 86400 });
+
   return {
+    Job: model('SmtailorKitJob', jobSchema, 'smtailor_jobs'),
     Admin: model('SmtailorKitAdmin', adminSchema, 'smtailor_admins'),
     Session: model('SmtailorKitSession', sessionSchema, 'smtailor_sessions'),
     Audit: model('SmtailorKitAudit', auditSchema, 'smtailor_audit'),
