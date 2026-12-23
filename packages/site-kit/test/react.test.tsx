@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { defineScreen, defineSection, defineSite, field } from '../src/index.js';
-import { resetPreviewFlag, Sections, SiteProvider, usePreview, useScreen, useTheme } from '../src/react.js';
+import { resetPreviewFlag, Sections, SiteProvider, useEditable, usePreview, usePreviewMode, useScreen, useTheme } from '../src/react.js';
 
 const Hero = defineSection({
   type: 'hero',
@@ -57,9 +57,49 @@ test('podgląd: sekcje z oznaczeniem do wyboru w edytorze', () => {
       <Sections page="start" />
     </SiteProvider>,
   );
-  assert.match(html, /data-smtailor-section="hero-1"/);
+  assert.match(html, /data-smtailor-area="section:start:hero-1"/);
+  assert.match(html, /data-smtailor-label="Nagłówek"/);
   assert.match(html, /data-preview="true"/);
   resetPreviewFlag(null);
+});
+
+function Menu() {
+  const area = useEditable({ kind: 'screen', screen: 'login' });
+  return <nav {...area}>{usePreviewMode()}</nav>;
+}
+
+test('useEditable: atrybuty tylko w podglądzie', () => {
+  resetPreviewFlag(true);
+  const inPreview = renderToStaticMarkup(<SiteProvider site={site}><Menu /></SiteProvider>);
+  assert.equal(inPreview, '<nav data-smtailor-area="screen:login" data-smtailor-label="Logowanie">edit</nav>');
+  resetPreviewFlag(false);
+  const live = renderToStaticMarkup(<SiteProvider site={site}><Menu /></SiteProvider>);
+  assert.equal(live, '<nav>browse</nav>');
+  resetPreviewFlag(null);
+});
+
+test('sekcja z własnymi kolorami: zmienne CSS i tło na sekcji', () => {
+  resetPreviewFlag(false);
+  const colorful = defineSite({
+    name: 'Kolory',
+    theme: {
+      fields: { bg: field.color('Tło', { default: '#ffffff' }), accent: field.color('Akcent', { default: '#111111' }) },
+      css: (v) => ({ '--bg': v.bg, '--accent': v.accent }),
+      sectionColors: { background: 'bg', accent: 'accent' },
+    },
+    sections: [Hero],
+    pages: [{ id: 'start', path: '/', title: 'Start', sections: [{ type: 'hero' }] }],
+  });
+  const html = renderToStaticMarkup(
+    <SiteProvider site={colorful}>
+      <Sections page="start" />
+    </SiteProvider>,
+  );
+  assert.match(html, /<div class="smtailor-section" data-section-type="hero"><h1/);
+  // Treść z edytora: jak przy podglądzie — resolve() z treścią.
+  const resolved = colorful.resolve({ pages: { start: { sections: [{ id: 'x', type: 'hero', style: { colors: { background: '#000000' } } }] } } });
+  const look = colorful.sectionCss(resolved.theme, resolved.pages.start.sections[0].style);
+  assert.deepEqual(look, { vars: { '--bg': '#000000' }, colors: { background: '#000000' } });
 });
 
 test('nieznany ekran i strona bez sekcji to błąd programisty', () => {

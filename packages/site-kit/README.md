@@ -91,11 +91,40 @@ function Login() {
 - `Sections` rysuje sekcje strony w kolejności z SMTailor.
 - `useScreen(typ)` — teksty ekranu, `useTheme()` — wygląd, `fill('Dzień dobry, {name}', { name })` — wstawianie wartości.
 - `usePreview()` — `true` w podglądzie edytora: pokaż dane przykładowe zamiast prawdziwych (w podglądzie nie ma zalogowanego klienta).
+- `useEditable(cel)` — atrybuty dla elementu, który w podglądzie da się kliknąć i edytować (menu, stopka, nagłówek ekranu).
+  Poza podglądem zwraca `{}`:
+
+  ```jsx
+  const menu = useEditable({ kind: 'screen', screen: 'layout' });
+  return <aside className="sidebar" {...menu}>…</aside>;
+  ```
+- `usePreviewMode()` — `'edit'` (kliknięcie zaznacza w edytorze) albo `'browse'` (podgląd jak u klienta, odnośniki działają).
+
+### Kolory sekcji
+
+Jak w edytorze stron SMTailor, pojedyncza sekcja może mieć własne kolory. Wygląd mówi, które pola kolorów sekcja
+może zmienić (role: `background` — tło sekcji, `text` — nagłówki i treść, `accent` — przyciski i wyróżnienia,
+`surface` — karty):
+
+```js
+const theme = defineTheme({
+  fields: { bg: field.color('Tło'), ink: field.color('Tekst'), button: field.color('Przyciski'), card: field.color('Karty') },
+  css: (v) => ({ '--bg': v.bg, '--ink': v.ink, '--button': v.button, '--card': v.card }),
+  sectionColors: { background: 'bg', text: 'ink', accent: 'button', surface: 'card' },
+});
+```
+
+Sekcja z własnymi kolorami dostaje na swoim elemencie (`.smtailor-section`) zmienne CSS z `css` policzone z tymi
+kolorami, `background-color` i `color` (przy tle i tekście) oraz `data-smtailor-colors="background accent"` — do
+własnego CSS, np. odstępu wokół sekcji z tłem. Sekcja bez kolorów z wyglądu (mapa, film) ma `colors: false`.
 
 ## Podgląd w edytorze SMTailor
 
 Edytor otwiera stronę w ramce z `?smtailor-preview=1`. Strona wysyła mu opis (`site.manifest()`: pola, ekrany, strony
-i sekcje na start), a edytor odsyła szkic przy każdej zmianie. Kliknięcie sekcji w podglądzie wybiera ją do edycji.
+i sekcje na start), a edytor odsyła szkic przy każdej zmianie. Kliknięcie sekcji albo elementu z `useEditable`
+wybiera go do edycji (w trybie edycji odnośniki i przyciski strony nie działają; w trybie podglądu — działają).
+Strona rysuje ramki zaznaczenia i podaje edytorowi położenie elementów, a edytor rysuje obok ramki strony etykietę,
+przyciski „+” i narzędzia sekcji — tak jak w edytorze stron SMTailor.
 
 Wiadomości są przyjmowane tylko z adresów `previewOrigins` (domyślnie `https://smtailor.com` i `https://*.smtailor.com`).
 Serwer strony musi pozwolić SMTailor na ramkę, np. w nginx:

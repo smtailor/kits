@@ -11,11 +11,12 @@ export type {
   PageDef,
   PageSectionDef,
   SectionInstance,
+  SectionStyle,
   SiteContent,
   ResolvedContent,
   SiteManifest,
   Values,
 } from './define.js';
 export { fill, paragraphs, lines } from './format.js';
-export { SITE_CONTRACT, KIT_VERSION, PREVIEW_PARAM, DEFAULT_PREVIEW_ORIGINS, originAllowed, isEditorMessage } from './protocol.js';
-export type { PreviewTarget, SiteMessage, EditorMessage } from './protocol.js';
+export { SITE_CONTRACT, KIT_VERSION, PREVIEW_PARAM, DEFAULT_PREVIEW_ORIGINS, COLOR_ROLES, originAllowed, isEditorMessage, targetKey, parseTargetKey } from './protocol.js';
+export type { PreviewTarget, PreviewBox, PreviewMode, ColorRole, SiteMessage, EditorMessage } from './protocol.js';

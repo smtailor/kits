@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react';
-import { checkFields, defaultValues, fieldsJson, sanitizeValues, type FieldJson, type FieldMap } from './fields.js';
-import { DEFAULT_PREVIEW_ORIGINS, KIT_VERSION, SITE_CONTRACT } from './protocol.js';
+import { checkFields, defaultValues, fieldsJson, safeColor, sanitizeValues, type FieldJson, type FieldMap } from './fields.js';
+import { COLOR_ROLES, DEFAULT_PREVIEW_ORIGINS, KIT_VERSION, SITE_CONTRACT, type ColorRole } from './protocol.js';
 
 const TYPE_NAME = /^[a-z][a-z0-9-]{0,59}$/;
 const SECTION_ID = /^[A-Za-z0-9_-]{1,60}$/;
@@ -29,6 +29,11 @@ export interface SectionDef<D extends Values = Values> {
   category?: string;
   /** Komponent aplikacji: sekcja z logiką w kodzie (formularz, liczby konta). W SMTailor edytuje się jej teksty i wygląd. */
   app?: boolean;
+  /**
+   * Czy sekcja może mieć własne kolory (SMTailor: „Kolory” sekcji). Domyślnie tak, gdy wygląd ma `sectionColors`.
+   * `false` dla sekcji, które nie biorą kolorów z wyglądu (np. mapa, osadzony film).
+   */
+  colors?: boolean;
   fields: FieldMap;
   render: ComponentType<SectionProps<D>>;
 }
@@ -47,6 +52,17 @@ export interface ThemeDef {
   fields: FieldMap;
   /** Zmienne CSS strony z wartości wyglądu, np. `{ '--accent': values.accent }`. */
   css?: (values: Values) => Record<string, string | number | null | undefined>;
+  /**
+   * Własne kolory pojedynczej sekcji (jak w edytorze stron SMTailor): rola → pole koloru wyglądu, którego
+   * wartość sekcja zmienia. Sekcja z własnym kolorem dostaje zmienne CSS z `css` policzone z tym kolorem,
+   * a przy tle i tekście także `background-color` i `color`. Role: background (tło sekcji), text (nagłówki
+   * i treść), accent (przyciski i wyróżnienia), surface (karty).
+   *
+   * ```js
+   * sectionColors: { background: 'background', text: 'text', accent: 'buttonColor', surface: 'surface' }
+   * ```
+   */
+  sectionColors?: Partial<Record<ColorRole, string>>;
 }
 
 export interface PageSectionDef {
@@ -83,11 +99,18 @@ export interface SiteDef {
   previewOrigins?: string[];
 }
 
+/** Wygląd jednej sekcji ustawiony w SMTailor. */
+export interface SectionStyle {
+  /** Własne kolory sekcji (#RRGGBB) dla ról z `theme.sectionColors`. */
+  colors?: Partial<Record<ColorRole, string>>;
+}
+
 export interface SectionInstance {
   id: string;
   type: string;
   data: Values;
   hidden?: boolean;
+  style?: SectionStyle;
 }
 
 /** Treść strony zapisana w aplikacji (szkic albo opublikowana). */
@@ -109,8 +132,10 @@ export interface SiteManifest {
   contract: string;
   kit: { name: string; version: string };
   name: string;
-  theme: { fields: FieldJson[]; defaults: Values };
-  sections: { type: string; label: string; description?: string; category?: string; app: boolean; fields: FieldJson[]; defaults: Values }[];
+  /** `sectionColors`: role kolorów sekcji → pole wyglądu (tylko gdy strona pozwala na kolory sekcji). */
+  theme: { fields: FieldJson[]; defaults: Values; sectionColors?: Partial<Record<ColorRole, string>> };
+  /** `colors`: czy sekcja może mieć własne kolory. */
+  sections: { type: string; label: string; description?: string; category?: string; app: boolean; colors: boolean; fields: FieldJson[]; defaults: Values }[];
   screens: { type: string; label: string; description?: string; global: boolean; fields: FieldJson[]; defaults: Values }[];
   pages: { id: string; path: string; title: string; group?: string; kind: 'sections' | 'screen'; screen?: string; previewPath: string; sections?: SectionInstance[] }[];
 }
@@ -160,6 +185,11 @@ export interface Site {
   resolve(content?: SiteContent | null): ResolvedContent;
   /** Zmienne CSS wyglądu. */
   css(theme: Values): Record<string, string>;
+  /**
+   * Wygląd sekcji z własnymi kolorami: zmienne CSS, które różnią się od zmiennych strony, i role ustawione
+   * w sekcji. Bez własnych kolorów — puste.
+   */
+  sectionCss(theme: Values, style?: SectionStyle): { vars: Record<string, string>; colors: Partial<Record<ColorRole, string>> };
   /** Opis dla SMTailor: pola sekcji, ekranów i wyglądu, strony i ich sekcje na start. */
   manifest(): SiteManifest;
 }
@@ -214,6 +244,13 @@ export function defineSite(def: SiteDef): Site {
 
   const themeFields = def.theme?.fields || {};
   checkFields('theme', themeFields, problems);
+  const sectionColors: Partial<Record<ColorRole, string>> = {};
+  for (const [role, key] of Object.entries(def.theme?.sectionColors || {})) {
+    if (!(COLOR_ROLES as readonly string[]).includes(role)) problems.push(`theme.sectionColors.${role}: nieznana rola (${COLOR_ROLES.join(', ')})`);
+    else if (themeFields[key as string]?.type !== 'color') problems.push(`theme.sectionColors.${role}: „${key}” ma być polem koloru wyglądu`);
+    else sectionColors[role as ColorRole] = key as string;
+  }
+  const hasSectionColors = Object.keys(sectionColors).length > 0;
 
   const pages = new Map<string, PageDef>();
   const paths = new Set<string>();
@@ -246,19 +283,41 @@ export function defineSite(def: SiteDef): Site {
   const defaultSections = (page: PageDef): SectionInstance[] =>
     (page.sections || []).map((s, index) => ({ id: `${s.type}-${index + 1}`, type: s.type, data: sanitizeValues(sections.get(s.type)!.fields, s.data) }));
 
+  const sectionTakesColors = (section: SectionDef<any>) => hasSectionColors && section.colors !== false;
+
+  // Tylko kolory #RRGGBB i tylko role, które strona obsługuje.
+  const sectionStyle = (section: SectionDef<any>, raw: unknown): SectionStyle | undefined => {
+    if (!sectionTakesColors(section) || !raw || typeof raw !== 'object') return undefined;
+    const colors = (raw as { colors?: unknown }).colors;
+    if (!colors || typeof colors !== 'object') return undefined;
+    const clean: Partial<Record<ColorRole, string>> = {};
+    for (const role of Object.keys(sectionColors) as ColorRole[]) {
+      const value = safeColor((colors as Record<string, unknown>)[role]);
+      if (value) clean[role] = value;
+    }
+    return Object.keys(clean).length ? { colors: clean } : undefined;
+  };
+
   const resolveSections = (page: PageDef, stored: unknown): SectionInstance[] => {
     if (!Array.isArray(stored)) return defaultSections(page);
     const seen = new Set<string>();
     const out: SectionInstance[] = [];
     for (const raw of stored.slice(0, MAX_SECTIONS)) {
       if (!raw || typeof raw !== 'object') continue;
-      const item = raw as { id?: unknown; type?: unknown; data?: unknown; hidden?: unknown };
+      const item = raw as { id?: unknown; type?: unknown; data?: unknown; hidden?: unknown; style?: unknown };
       const section = typeof item.type === 'string' ? sections.get(item.type) : undefined;
       if (!section) continue;
       let id = typeof item.id === 'string' && SECTION_ID.test(item.id) ? item.id : `${section.type}-${out.length + 1}`;
       while (seen.has(id)) id = `${id}x`;
       seen.add(id);
-      out.push({ id, type: section.type, data: sanitizeValues(section.fields, item.data), ...(item.hidden === true ? { hidden: true } : {}) });
+      const style = sectionStyle(section, item.style);
+      out.push({
+        id,
+        type: section.type,
+        data: sanitizeValues(section.fields, item.data),
+        ...(item.hidden === true ? { hidden: true } : {}),
+        ...(style ? { style } : {}),
+      });
     }
     return out;
   };
@@ -291,18 +350,36 @@ export function defineSite(def: SiteDef): Site {
           .map(([key, value]) => [key, String(value).replace(/[;{}<>]/g, '')]),
       );
     },
+    sectionCss(theme, style) {
+      const colors = style?.colors || {};
+      const overrides: Values = {};
+      const used: Partial<Record<ColorRole, string>> = {};
+      for (const role of Object.keys(sectionColors) as ColorRole[]) {
+        const value = safeColor(colors[role]);
+        if (!value) continue;
+        overrides[sectionColors[role]!] = value;
+        used[role] = value;
+      }
+      if (!Object.keys(used).length) return { vars: {}, colors: {} };
+      const base = site.css(theme);
+      const next = site.css({ ...theme, ...overrides });
+      const vars: Record<string, string> = {};
+      for (const [key, value] of Object.entries(next)) if (base[key] !== value) vars[key] = value;
+      return { vars, colors: used };
+    },
     manifest() {
       return {
         contract: SITE_CONTRACT,
         kit: { name: '@smtailor/site-kit', version: KIT_VERSION },
         name: def.name,
-        theme: { fields: fieldsJson(themeFields), defaults: defaultValues(themeFields) },
+        theme: { fields: fieldsJson(themeFields), defaults: defaultValues(themeFields), ...(hasSectionColors ? { sectionColors: { ...sectionColors } } : {}) },
         sections: [...sections.values()].map((s) => ({
           type: s.type,
           label: s.label,
           ...(s.description ? { description: s.description } : {}),
           ...(s.category ? { category: s.category } : {}),
           app: Boolean(s.app),
+          colors: sectionTakesColors(s),
           fields: fieldsJson(s.fields || {}),
           defaults: defaultValues(s.fields || {}),
         })),

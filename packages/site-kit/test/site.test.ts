@@ -165,3 +165,65 @@ test('pomocnicze: fill, paragraphs, lines, safeHref', () => {
   assert.equal(safeHref('mailto:a@b.pl'), 'mailto:a@b.pl');
   assert.equal(safeHref(' /kontakt '), '/kontakt');
 });
+
+test('kolory sekcji: role z wyglądu, czyste wartości, zmienne CSS sekcji', () => {
+  const colorful = defineSite({
+    name: 'Kolory',
+    theme: defineTheme({
+      fields: {
+        bg: field.color('Tło', { default: '#ffffff' }),
+        ink: field.color('Tekst', { default: '#111111' }),
+        button: field.color('Przyciski'),
+        logo: field.image('Logo'),
+      },
+      css: (v) => ({ '--bg': v.bg, '--ink': v.ink, '--button': v.button, '--button-text': v.button ? '#ffffff' : '' }),
+      sectionColors: { background: 'bg', text: 'ink', accent: 'button' },
+    }),
+    sections: [text, defineSection({ type: 'map', label: 'Mapa', colors: false, fields: {}, render: Text })],
+    pages: [{ id: 'start', path: '/', title: 'Start', sections: [{ type: 'text' }, { type: 'map' }] }],
+  });
+  const manifest = colorful.manifest();
+  assert.deepEqual(manifest.theme.sectionColors, { background: 'bg', text: 'ink', accent: 'button' });
+  assert.deepEqual(manifest.sections.map((s) => [s.type, s.colors]), [['text', true], ['map', false]]);
+  // Bez kolorów sekcji w wyglądzie żadna sekcja ich nie ma.
+  assert.equal(site.manifest().theme.sectionColors, undefined);
+  assert.equal(site.manifest().sections[0].colors, false);
+
+  const resolved = colorful.resolve({
+    pages: {
+      start: {
+        sections: [
+          { id: 'a', type: 'text', style: { colors: { background: '#000000', accent: 'red', surface: '#123456', text: '#FAFAFA' } } },
+          { id: 'b', type: 'map', style: { colors: { background: '#000000' } } },
+          { id: 'c', type: 'text', style: { colors: {} } },
+        ],
+      },
+    },
+  });
+  const [a, b, c] = resolved.pages.start.sections;
+  // Tylko #RRGGBB i tylko role z wyglądu; sekcja bez kolorów i pusty styl — bez stylu.
+  assert.deepEqual(a.style, { colors: { background: '#000000', text: '#fafafa' } });
+  assert.equal(b.style, undefined);
+  assert.equal(c.style, undefined);
+
+  const look = colorful.sectionCss(resolved.theme, { colors: { accent: '#ff0000', background: '#000000' } });
+  assert.deepEqual(look.colors, { background: '#000000', accent: '#ff0000' });
+  assert.deepEqual(look.vars, { '--bg': '#000000', '--button': '#ff0000', '--button-text': '#ffffff' });
+  assert.deepEqual(colorful.sectionCss(resolved.theme, undefined), { vars: {}, colors: {} });
+
+  assert.throws(
+    () => defineSite({ name: 'Zła', theme: { fields: { logo: field.image('Logo') }, sectionColors: { background: 'logo', glow: 'logo' } as any }, pages: [{ id: 'a', path: '/', title: 'A', sections: [] }] }),
+    (error: SiteDefinitionError) =>
+      error.problems.some((p) => p.includes('sectionColors.background')) && error.problems.some((p) => p.includes('sectionColors.glow')),
+  );
+});
+
+test('klucze elementów podglądu', async () => {
+  const { targetKey, parseTargetKey } = await import('../src/index.js');
+  assert.equal(targetKey({ kind: 'section', page: 'start', id: 'text-1' }), 'section:start:text-1');
+  assert.equal(targetKey({ kind: 'screen', screen: 'layout' }), 'screen:layout');
+  assert.deepEqual(parseTargetKey('section:start:text-1'), { kind: 'section', page: 'start', id: 'text-1' });
+  assert.deepEqual(parseTargetKey('screen:layout'), { kind: 'screen', screen: 'layout' });
+  assert.equal(parseTargetKey('section:start'), null);
+  assert.equal(parseTargetKey(''), null);
+});

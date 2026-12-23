@@ -1,7 +1,18 @@
 // Strona w przeglądarce: treść z aplikacji (opublikowana) albo z edytora SMTailor (podgląd szkicu).
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ResolvedContent, SectionInstance, Site, SiteContent, Values } from './define.js';
-import { PREVIEW_PARAM, SITE_CONTRACT, isEditorMessage, originAllowed, type PreviewTarget, type SiteMessage } from './protocol.js';
+import {
+  PREVIEW_PARAM,
+  SITE_CONTRACT,
+  isEditorMessage,
+  originAllowed,
+  parseTargetKey,
+  targetKey,
+  type PreviewBox,
+  type PreviewMode,
+  type PreviewTarget,
+  type SiteMessage,
+} from './protocol.js';
 
 export { fill, paragraphs, lines } from './format.js';
 
@@ -10,8 +21,8 @@ type SiteState = {
   content: ResolvedContent;
   preview: boolean;
   ready: boolean;
-  selected: PreviewTarget | null;
-  select: (target: PreviewTarget) => void;
+  /** Podgląd w edytorze: „edit” (kliknięcie zaznacza) albo „browse” (strona działa jak u klienta). */
+  mode: PreviewMode;
 };
 
 const SiteContext = createContext<SiteState | null>(null);
@@ -61,13 +72,140 @@ function writeCache(site: Site, content: SiteContent | null) {
   }
 }
 
+// Podgląd w edytorze: kursor nad elementami do edycji i przygaszone ukryte sekcje. Ramki zaznaczenia rysuje
+// nakładka (niżej), a etykiety i przyciski — edytor SMTailor obok ramki strony.
 const PREVIEW_CSS = `
-[data-smtailor-section]{position:relative;cursor:pointer}
-[data-smtailor-section]::after{content:"";position:absolute;inset:-4px;border-radius:10px;pointer-events:none;outline:2px solid transparent;transition:outline-color .12s}
-[data-smtailor-section]:hover::after{outline-color:rgba(64,120,255,.45)}
-[data-smtailor-section][data-smtailor-selected]::after{outline-color:#4078ff}
-[data-smtailor-section][data-smtailor-hidden]{opacity:.38}
+html.smtailor-edit [data-smtailor-area]{cursor:pointer}
+[data-smtailor-hidden]{opacity:.3;filter:grayscale(1)}
 `;
+
+const HOVER_COLOR = 'rgba(37,99,235,0.38)';
+const SELECTED_COLOR = '#2563EB';
+
+type Rect = { top: number; left: number; width: number; height: number };
+
+function rectOf(element: Element | null): Rect | null {
+  if (!element || !element.isConnected) return null;
+  const box = element.getBoundingClientRect();
+  if (!box.width && !box.height) return null;
+  return { top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width), height: Math.round(box.height) };
+}
+
+function areaSelector(key: string) {
+  return `[data-smtailor-area="${key.replace(/["\\]/g, '')}"]`;
+}
+
+/**
+ * Nakładka podglądu: ramka pod kursorem i ramki zaznaczonego elementu (fixed, nad stroną, bez przechwytywania
+ * kliknięć), a edytorowi co klatkę — gdy coś się zmieni — położenie obu elementów.
+ */
+function startOverlay(options: {
+  getSelectedKey: () => string;
+  getMode: () => PreviewMode;
+  getScale: () => number;
+  onSelect: (target: PreviewTarget) => void;
+  post: (message: SiteMessage) => void;
+}) {
+  const root = document.createElement('div');
+  root.setAttribute('data-smtailor-ui', '');
+  root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;';
+  document.body.appendChild(root);
+  const boxes: HTMLDivElement[] = [];
+  const boxAt = (index: number) => {
+    while (boxes.length <= index) {
+      const box = document.createElement('div');
+      box.style.cssText = 'position:fixed;box-sizing:border-box;pointer-events:none;border-style:solid;display:none;';
+      root.appendChild(box);
+      boxes.push(box);
+    }
+    return boxes[index];
+  };
+
+  let hovered: Element | null = null;
+  let last = '';
+  let frame = 0;
+
+  const onOver = (event: Event) => {
+    const target = event.target as Element | null;
+    hovered = target && typeof target.closest === 'function' ? target.closest('[data-smtailor-area]') : null;
+  };
+  const onOut = (event: MouseEvent) => {
+    if (!event.relatedTarget) hovered = null;
+  };
+  // W trybie edycji kliknięcie zaznacza element; odnośniki, przyciski i formularze nie działają.
+  const onClick = (event: MouseEvent) => {
+    if (options.getMode() !== 'edit') return;
+    const target = event.target as Element | null;
+    if (target && typeof target.closest === 'function' && target.closest('[data-smtailor-ui]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const area = target && typeof target.closest === 'function' ? target.closest('[data-smtailor-area]') : null;
+    const picked = parseTargetKey(area?.getAttribute('data-smtailor-area'));
+    if (picked) options.onSelect(picked);
+  };
+  const onSubmit = (event: Event) => {
+    if (options.getMode() === 'edit') event.preventDefault();
+  };
+  document.addEventListener('mouseover', onOver, true);
+  document.addEventListener('mouseout', onOut, true);
+  document.addEventListener('click', onClick, true);
+  document.addEventListener('submit', onSubmit, true);
+
+  const describe = (element: Element | null, rect: Rect | null): PreviewBox | null => {
+    const target = parseTargetKey(element?.getAttribute('data-smtailor-area'));
+    if (!element || !rect || !target) return null;
+    return { target, label: element.getAttribute('data-smtailor-label') || '', ...rect };
+  };
+
+  const tick = () => {
+    frame = window.requestAnimationFrame(tick);
+    const edit = options.getMode() === 'edit';
+    const key = edit ? options.getSelectedKey() : '';
+    const selected = key ? Array.from(document.querySelectorAll(areaSelector(key))) : [];
+    const hover = edit && hovered && hovered.isConnected && !selected.includes(hovered) ? hovered : null;
+    const width = Math.max(1, Math.round(2 / Math.max(0.2, options.getScale() || 1)));
+    const shown: { rect: Rect; color: string }[] = [];
+    for (const element of selected) {
+      const rect = rectOf(element);
+      if (rect) shown.push({ rect, color: SELECTED_COLOR });
+    }
+    const hoverRect = rectOf(hover);
+    if (hoverRect) shown.push({ rect: hoverRect, color: HOVER_COLOR });
+    shown.forEach(({ rect, color }, index) => {
+      const box = boxAt(index);
+      box.style.display = 'block';
+      box.style.top = `${rect.top}px`;
+      box.style.left = `${rect.left}px`;
+      box.style.width = `${rect.width}px`;
+      box.style.height = `${rect.height}px`;
+      box.style.borderWidth = `${width}px`;
+      box.style.borderColor = color;
+    });
+    for (let index = shown.length; index < boxes.length; index += 1) boxes[index].style.display = 'none';
+
+    const message = {
+      hover: describe(hover, hoverRect),
+      selected: describe(selected[0] || null, selected[0] ? rectOf(selected[0]) : null),
+      width: window.innerWidth,
+      height: window.innerHeight,
+    };
+    const json = JSON.stringify(message);
+    if (json !== last) {
+      last = json;
+      options.post({ source: 'smtailor-site', type: 'frame', ...message });
+    }
+  };
+  frame = window.requestAnimationFrame(tick);
+
+  return () => {
+    window.cancelAnimationFrame(frame);
+    document.removeEventListener('mouseover', onOver, true);
+    document.removeEventListener('mouseout', onOut, true);
+    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('submit', onSubmit, true);
+    root.remove();
+  };
+}
 
 export interface SiteProviderProps {
   site: Site;
@@ -91,7 +229,11 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
   const preview = isPreview();
   const [raw, setRaw] = useState<SiteContent | null>(() => (preview ? null : readCache(site)));
   const [ready, setReady] = useState<boolean>(() => preview || !contentUrl || readCache(site) !== null);
-  const [selected, setSelected] = useState<PreviewTarget | null>(null);
+  const [mode, setMode] = useState<PreviewMode>('edit');
+  // Zaznaczenie i pomniejszenie żyją poza Reactem: nakładka czyta je co klatkę, strona się nie przerysowuje.
+  const selectedKey = useRef('');
+  const modeRef = useRef<PreviewMode>('edit');
+  const scaleRef = useRef(1);
   const parentOrigin = useRef<string | null>(null);
   const navigateRef = useRef(navigate);
   const locationRef = useRef(location);
@@ -152,9 +294,37 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
       else if (message.type === 'content') setRaw(message.content && typeof message.content === 'object' ? message.content : null);
       else if (message.type === 'navigate') {
         if (typeof message.path === 'string' && message.path.startsWith('/') && !message.path.startsWith('//')) navigateRef.current?.(message.path);
-      } else if (message.type === 'highlight') setSelected(message.target ?? null);
+      } else if (message.type === 'highlight') {
+        const key = targetKey(message.target ?? null);
+        const changed = key !== selectedKey.current;
+        selectedKey.current = key;
+        // Wybór z listy w edytorze: element przewija się do widoku.
+        if (changed && key) {
+          window.requestAnimationFrame(() => {
+            const element = document.querySelector(`[data-smtailor-area="${key.replace(/["\\]/g, '')}"]`);
+            element?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+          });
+        }
+      } else if (message.type === 'mode') {
+        const next: PreviewMode = message.mode === 'browse' ? 'browse' : 'edit';
+        modeRef.current = next;
+        if (typeof message.scale === 'number' && message.scale > 0) scaleRef.current = message.scale;
+        document.documentElement.classList.toggle('smtailor-edit', next === 'edit');
+        setMode(next);
+      }
     };
     window.addEventListener('message', onMessage);
+    document.documentElement.classList.toggle('smtailor-edit', modeRef.current === 'edit');
+    const stopOverlay = startOverlay({
+      getSelectedKey: () => selectedKey.current,
+      getMode: () => modeRef.current,
+      getScale: () => scaleRef.current,
+      onSelect: (target) => {
+        selectedKey.current = targetKey(target);
+        post({ source: 'smtailor-site', type: 'select', target });
+      },
+      post,
+    });
 
     // Edytor może już czekać: zgłoś się pod adres, z którego otwarto ramkę.
     try {
@@ -168,9 +338,11 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
     }
     return () => {
       window.removeEventListener('message', onMessage);
+      stopOverlay();
+      document.documentElement.classList.remove('smtailor-edit');
       style.remove();
     };
-  }, [preview, site, sendReady]);
+  }, [preview, site, sendReady, post]);
 
   useEffect(() => {
     if (!preview || location === undefined) return;
@@ -188,15 +360,7 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
     };
   }, [site, content.theme]);
 
-  const select = useCallback(
-    (target: PreviewTarget) => {
-      setSelected(target);
-      post({ source: 'smtailor-site', type: 'select', target });
-    },
-    [post],
-  );
-
-  const value = useMemo<SiteState>(() => ({ site, content, preview, ready, selected, select }), [site, content, preview, ready, selected, select]);
+  const value = useMemo<SiteState>(() => ({ site, content, preview, ready, mode }), [site, content, preview, ready, mode]);
   return <SiteContext.Provider value={value}>{ready ? children : fallback}</SiteContext.Provider>;
 }
 
@@ -229,33 +393,59 @@ export function usePreview(): boolean {
   return useSiteState().preview;
 }
 
+/** Tryb podglądu: „edit” (kliknięcie zaznacza w edytorze) albo „browse” (strona działa jak u klienta). Poza podglądem — „browse”. */
+export function usePreviewMode(): PreviewMode {
+  const { preview, mode } = useSiteState();
+  return preview ? mode : 'browse';
+}
+
+/** Nazwa elementu do etykiety w edytorze. */
+function targetLabel(site: Site, target: PreviewTarget): string {
+  if (target.kind === 'section') return '';
+  if (target.kind === 'screen') return site.screen(target.screen)?.label || target.screen;
+  return 'Wygląd';
+}
+
+/**
+ * Element strony do zaznaczenia w edytorze SMTailor (np. menu, stopka, nagłówek ekranu). Zwraca atrybuty do
+ * rozłożenia na elemencie: w podglądzie kliknięcie zaznacza go w edytorze i otwiera jego pola; poza podglądem —
+ * nic.
+ *
+ * ```jsx
+ * const menu = useEditable({ kind: 'screen', screen: 'layout' });
+ * return <aside className="sidebar" {...menu}>…</aside>;
+ * ```
+ */
+export function useEditable(target: PreviewTarget | null | undefined, label?: string): Record<string, string> {
+  const { site, preview } = useSiteState();
+  if (!preview || !target) return {};
+  return { 'data-smtailor-area': targetKey(target), 'data-smtailor-label': label || targetLabel(site, target) };
+}
+
 function SectionView({ page, instance }: { page: string; instance: SectionInstance }) {
-  const { site, preview, selected, select } = useSiteState();
+  const { site, preview, content } = useSiteState();
   const def = site.section(instance.type);
-  const ref = useRef<HTMLDivElement>(null);
-  const isSelected = selected?.kind === 'section' && selected.page === page && selected.id === instance.id;
-
-  useEffect(() => {
-    if (isSelected && preview) ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-  }, [isSelected, preview]);
-
+  const look = useMemo(() => site.sectionCss(content.theme, instance.style), [site, content.theme, instance.style]);
   if (!def) return null;
   const Render = def.render;
+  const style: Record<string, string> = { ...look.vars };
+  if (look.colors.background) style.backgroundColor = look.colors.background;
+  if (look.colors.text) style.color = look.colors.text;
+  const roles = Object.keys(look.colors);
   const previewProps = preview
     ? {
-        'data-smtailor-section': instance.id,
-        ...(isSelected ? { 'data-smtailor-selected': '' } : {}),
+        'data-smtailor-area': targetKey({ kind: 'section', page, id: instance.id }),
+        'data-smtailor-label': def.label,
         ...(instance.hidden ? { 'data-smtailor-hidden': '' } : {}),
-        // W podglądzie kliknięcie wybiera sekcję do edycji (odnośniki i przyciski nie działają).
-        onClickCapture: (event: { preventDefault: () => void; stopPropagation: () => void }) => {
-          event.preventDefault();
-          event.stopPropagation();
-          select({ kind: 'section', page, id: instance.id });
-        },
       }
     : {};
   return (
-    <div ref={ref} className="smtailor-section" data-section-type={instance.type} {...previewProps}>
+    <div
+      className="smtailor-section"
+      data-section-type={instance.type}
+      {...(roles.length ? { 'data-smtailor-colors': roles.join(' '), style } : {})}
+      {...previewProps}
+    >
       <Render id={instance.id} data={instance.data} page={page} preview={preview} />
     </div>
   );
