@@ -122,7 +122,7 @@ test('klient: klucz w nagłówku, filtr parametrów w adresie, 404 → null, bł
   await client.listProducts({ managed: true, params: { 'pc.socket': ['AM5', 'AM4'], 'pc.tdp': { min: 60, max: 120 } } });
   const call = calls.at(-1)!;
   assert.equal(call.headers.authorization, `Bearer ${SHOP_KEY}`);
-  assert.deepEqual(call.query, { managed: '1', 'param.pc.socket': 'AM5,AM4', 'param.pc.tdp': '60..120' });
+  assert.deepEqual({ ...call.query }, { managed: '1', 'param.pc.socket': 'AM5,AM4', 'param.pc.tdp': '60..120' });
   assert.equal(await client.getProduct('brak'), null);
   const bad = new ShopClient({ apiUrl: platform.url, key: `sk_shop_${'cd'.repeat(24)}` });
   await assert.rejects(bad.info(), (error: unknown) => error instanceof ShopApiError && error.status === 401 && error.code === 'SHOP_API_KEY_INVALID');

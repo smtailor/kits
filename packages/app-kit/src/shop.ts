@@ -391,7 +391,8 @@ export interface StorefrontRouterOptions {
 export function storefrontRouter(client: () => ShopClient, options: StorefrontRouterOptions): Router {
   const router: Router = options.express.Router();
   router.use(options.express.json({ limit: '64kb' }));
-  const ipOf = options.clientIp ?? ((req: Request) => String(req.ip || ''));
+  // Adres IPv4 z gniazda IPv6 („::ffff:1.2.3.4”) przekazujemy jako zwykły IPv4.
+  const ipOf = options.clientIp ?? ((req: Request) => String(req.ip || '').replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, ''));
   let warned = false;
   const send = (res: Response, run: () => Promise<unknown>, status = 200) => {
     Promise.resolve()
