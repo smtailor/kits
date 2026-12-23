@@ -406,32 +406,50 @@ function targetLabel(site: Site, target: PreviewTarget): string {
   return 'Wygląd';
 }
 
+/** Atrybuty elementu z własnymi kolorami: zmienne CSS i `data-smtailor-colors` z ustawionymi rolami. */
+function colorProps(look: { vars: Record<string, string>; colors: Partial<Record<string, string>> }) {
+  const roles = Object.keys(look.colors);
+  if (!roles.length) return {};
+  const style: Record<string, string> = { ...look.vars };
+  if (look.colors.background) style.backgroundColor = look.colors.background;
+  if (look.colors.text) style.color = look.colors.text;
+  return { 'data-smtailor-colors': roles.join(' '), style };
+}
+
+export interface EditableProps {
+  'data-smtailor-area'?: string;
+  'data-smtailor-label'?: string;
+  'data-smtailor-colors'?: string;
+  style?: Record<string, string>;
+}
+
 /**
  * Element strony do zaznaczenia w edytorze SMTailor (np. menu, stopka, nagłówek ekranu). Zwraca atrybuty do
- * rozłożenia na elemencie: w podglądzie kliknięcie zaznacza go w edytorze i otwiera jego pola; poza podglądem —
- * nic.
+ * rozłożenia na elemencie: w podglądzie kliknięcie zaznacza go w edytorze i otwiera jego pola. Ekran z własnymi
+ * kolorami (SMTailor: „Kolory” ekranu) dostaje też `style` ze zmiennymi CSS — także poza podglądem. Gdy element
+ * ma własny `style`, połącz go: `style={{ ...area.style, ...mojStyl }}`.
  *
  * ```jsx
  * const menu = useEditable({ kind: 'screen', screen: 'layout' });
  * return <aside className="sidebar" {...menu}>…</aside>;
  * ```
  */
-export function useEditable(target: PreviewTarget | null | undefined, label?: string): Record<string, string> {
-  const { site, preview } = useSiteState();
-  if (!preview || !target) return {};
-  return { 'data-smtailor-area': targetKey(target), 'data-smtailor-label': label || targetLabel(site, target) };
+export function useEditable(target: PreviewTarget | null | undefined, label?: string): EditableProps {
+  const { site, preview, content } = useSiteState();
+  const screen = target?.kind === 'screen' ? target.screen : null;
+  const style = screen ? content.screenStyles[screen] : undefined;
+  const look = useMemo(() => (screen && style ? site.screenCss(content.theme, screen, style) : null), [site, content.theme, screen, style]);
+  const colors = look ? colorProps(look) : {};
+  if (!preview || !target) return colors;
+  return { ...colors, 'data-smtailor-area': targetKey(target), 'data-smtailor-label': label || targetLabel(site, target) };
 }
 
 function SectionView({ page, instance }: { page: string; instance: SectionInstance }) {
   const { site, preview, content } = useSiteState();
   const def = site.section(instance.type);
-  const look = useMemo(() => site.sectionCss(content.theme, instance.style), [site, content.theme, instance.style]);
+  const look = useMemo(() => site.sectionCss(content.theme, instance.style, instance.type), [site, content.theme, instance.style, instance.type]);
   if (!def) return null;
   const Render = def.render;
-  const style: Record<string, string> = { ...look.vars };
-  if (look.colors.background) style.backgroundColor = look.colors.background;
-  if (look.colors.text) style.color = look.colors.text;
-  const roles = Object.keys(look.colors);
   const previewProps = preview
     ? {
         'data-smtailor-area': targetKey({ kind: 'section', page, id: instance.id }),
@@ -443,7 +461,7 @@ function SectionView({ page, instance }: { page: string; instance: SectionInstan
     <div
       className="smtailor-section"
       data-section-type={instance.type}
-      {...(roles.length ? { 'data-smtailor-colors': roles.join(' '), style } : {})}
+      {...colorProps(look)}
       {...previewProps}
     >
       <Render id={instance.id} data={instance.data} page={page} preview={preview} />

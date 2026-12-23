@@ -218,6 +218,80 @@ test('kolory sekcji: role z wyglądu, czyste wartości, zmienne CSS sekcji', () 
   );
 });
 
+test('kolory ekranów i własna mapa ról elementu', () => {
+  const theme = defineTheme({
+    fields: {
+      bg: field.color('Tło', { default: '#ffffff' }),
+      ink: field.color('Tekst', { default: '#111111' }),
+      button: field.color('Przyciski', { default: '#222222' }),
+      menu: field.color('Menu', { default: '#333333' }),
+    },
+    css: (v) => ({ '--bg': v.bg, '--ink': v.ink, '--button': v.button, '--menu': v.menu }),
+    sectionColors: { background: 'bg', text: 'ink', accent: 'button' },
+  });
+  const colorful = defineSite({
+    name: 'Ekrany',
+    theme,
+    sections: [text, defineSection({ type: 'promo', label: 'Promo', colors: { accent: 'menu' }, fields: {}, render: Text })],
+    screens: [
+      defineScreen({ type: 'layout', label: 'Menu', colors: { accent: 'menu' }, fields: {} }),
+      defineScreen({ type: 'login', label: 'Logowanie', fields: {} }),
+      defineScreen({ type: 'raw', label: 'Surowy', colors: false, fields: {} }),
+    ],
+    pages: [{ id: 'start', path: '/', title: 'Start', sections: [{ type: 'text' }] }],
+  });
+  const manifest = colorful.manifest();
+  assert.deepEqual(
+    manifest.screens.map((s) => [s.type, s.colors, s.colorFields]),
+    [
+      ['layout', true, { accent: 'menu' }],
+      ['login', true, undefined],
+      ['raw', false, undefined],
+    ],
+  );
+  assert.deepEqual(manifest.sections.find((s) => s.type === 'promo')?.colorFields, { accent: 'menu' });
+  assert.equal(manifest.sections.find((s) => s.type === 'text')?.colorFields, undefined);
+
+  const resolved = colorful.resolve({
+    screenStyles: {
+      layout: { colors: { accent: '#FF0000', glow: '#000000' } },
+      raw: { colors: { background: '#000000' } },
+      login: { colors: { background: 'black' } },
+      brak: { colors: { background: '#000000' } },
+    },
+  } as any);
+  // Tylko ekrany z kolorami, tylko #RRGGBB i tylko znane role.
+  assert.deepEqual(resolved.screenStyles, { layout: { colors: { accent: '#ff0000' } } });
+  assert.deepEqual(colorful.resolve(null).screenStyles, {});
+
+  // Akcent menu zmienia pole „menu”, nie „button”.
+  assert.deepEqual(colorful.screenCss(resolved.theme, 'layout', resolved.screenStyles.layout), { vars: { '--menu': '#ff0000' }, colors: { accent: '#ff0000' } });
+  assert.deepEqual(colorful.screenCss(resolved.theme, 'login', { colors: { accent: '#ff0000' } }).vars, { '--button': '#ff0000' });
+  assert.deepEqual(colorful.screenCss(resolved.theme, 'raw', { colors: { accent: '#ff0000' } }), { vars: {}, colors: {} });
+  assert.deepEqual(colorful.sectionCss(resolved.theme, { colors: { accent: '#ff0000' } }, 'promo').vars, { '--menu': '#ff0000' });
+  assert.deepEqual(colorful.sectionCss(resolved.theme, { colors: { accent: '#ff0000' } }).vars, { '--button': '#ff0000' });
+
+  // Ekran z własną mapą ma kolory także wtedy, gdy wygląd nie ma sectionColors.
+  const own = defineSite({
+    name: 'Bez kolorów sekcji',
+    theme: { fields: theme.fields, css: theme.css },
+    screens: [defineScreen({ type: 'layout', label: 'Menu', colors: { accent: 'menu' }, fields: {} }), defineScreen({ type: 'login', label: 'Logowanie', fields: {} })],
+    pages: [{ id: 'login', path: '/login', title: 'Logowanie', screen: 'login' }],
+  });
+  assert.deepEqual(own.manifest().screens.map((s) => [s.type, s.colors]), [['layout', true], ['login', false]]);
+
+  assert.throws(
+    () =>
+      defineSite({
+        name: 'Zła',
+        theme,
+        screens: [defineScreen({ type: 'layout', label: 'Menu', colors: { accent: 'brak', glow: 'menu' } as any, fields: {} })],
+        pages: [{ id: 'a', path: '/', title: 'A', screen: 'layout' }],
+      }),
+    (error: SiteDefinitionError) => error.problems.some((p) => p.includes('screens.layout.colors.accent')) && error.problems.some((p) => p.includes('screens.layout.colors.glow')),
+  );
+});
+
 test('klucze elementów podglądu', async () => {
   const { targetKey, parseTargetKey } = await import('../src/index.js');
   assert.equal(targetKey({ kind: 'section', page: 'start', id: 'text-1' }), 'section:start:text-1');

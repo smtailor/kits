@@ -118,6 +118,23 @@ Sekcja z własnymi kolorami dostaje na swoim elemencie (`.smtailor-section`) zmi
 kolorami, `background-color` i `color` (przy tle i tekście) oraz `data-smtailor-colors="background accent"` — do
 własnego CSS, np. odstępu wokół sekcji z tłem. Sekcja bez kolorów z wyglądu (mapa, film) ma `colors: false`.
 
+### Kolory ekranów
+
+Ekrany aplikacji (menu, logowanie, formularze) mają kolory tak samo jak sekcje: w SMTailor zaznacza się element
+z `useEditable({ kind: 'screen', screen })` i ustawia „Kolory”. Element dostaje te same atrybuty co sekcja
+(`style` ze zmiennymi CSS i `data-smtailor-colors`) — także na stronie u klientów, nie tylko w podglądzie. Gdy
+element ma własny `style`, połącz go: `style={{ ...area.style, ...mojStyl }}`.
+
+Gdy w elemencie rola ma zmieniać inne pole wyglądu, podaj własną mapę — np. akcent menu to kolor aktywnej pozycji,
+a nie przycisków:
+
+```js
+const layout = defineScreen({ type: 'layout', label: 'Menu i stopka', colors: { accent: 'menuColor' }, fields: { … } });
+```
+
+Mapa łączy się z `theme.sectionColors` (ta sama składnia działa w `defineSection`); `colors: false` wyłącza kolory
+ekranu.
+
 ## Podgląd w edytorze SMTailor
 
 Edytor otwiera stronę w ramce z `?smtailor-preview=1`. Strona wysyła mu opis (`site.manifest()`: pola, ekrany, strony

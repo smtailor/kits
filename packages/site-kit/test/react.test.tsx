@@ -102,6 +102,35 @@ test('sekcja z własnymi kolorami: zmienne CSS i tło na sekcji', () => {
   assert.deepEqual(look, { vars: { '--bg': '#000000' }, colors: { background: '#000000' } });
 });
 
+test('useEditable: kolory ekranu na elemencie, także poza podglądem', () => {
+  const colorful = defineSite({
+    name: 'Kolory ekranów',
+    theme: {
+      fields: { bg: field.color('Tło', { default: '#ffffff' }), menu: field.color('Menu', { default: '#111111' }) },
+      css: (v) => ({ '--bg': v.bg, '--menu': v.menu }),
+      sectionColors: { background: 'bg' },
+    },
+    screens: [defineScreen({ type: 'layout', label: 'Menu', colors: { accent: 'menu' }, fields: {} })],
+    pages: [{ id: 'start', path: '/', title: 'Start', screen: 'layout' }],
+  });
+  const store = new Map<string, string>();
+  store.set('smtailor-site:Kolory ekranów', JSON.stringify({ screenStyles: { layout: { colors: { background: '#000000', accent: '#ff0000' } } } }));
+  (globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: () => {}, removeItem: () => {} };
+  try {
+    const Nav = () => <nav {...useEditable({ kind: 'screen', screen: 'layout' })}>x</nav>;
+    resetPreviewFlag(false);
+    const live = renderToStaticMarkup(<SiteProvider site={colorful} contentUrl="https://api.example.com/smtailor/site"><Nav /></SiteProvider>);
+    assert.equal(live, '<nav data-smtailor-colors="background accent" style="--bg:#000000;--menu:#ff0000;background-color:#000000">x</nav>');
+    resetPreviewFlag(true);
+    // W podglądzie treść przychodzi z edytora: bez niej — bez kolorów, z atrybutami do zaznaczania.
+    const inPreview = renderToStaticMarkup(<SiteProvider site={colorful}><Nav /></SiteProvider>);
+    assert.equal(inPreview, '<nav data-smtailor-area="screen:layout" data-smtailor-label="Menu">x</nav>');
+  } finally {
+    delete (globalThis as any).localStorage;
+    resetPreviewFlag(null);
+  }
+});
+
 test('nieznany ekran i strona bez sekcji to błąd programisty', () => {
   resetPreviewFlag(false);
   const Bad = () => {

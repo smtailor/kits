@@ -8,6 +8,9 @@ const MAX_SECTIONS = 60;
 
 export type Values = Record<string, any>;
 
+/** Role kolorów elementu → pola kolorów wyglądu, które element zmienia (np. `{ accent: 'buttonColor' }`). */
+export type ColorMap = Partial<Record<ColorRole, string>>;
+
 export interface SectionProps<D extends Values = Values> {
   /** Identyfikator sekcji na stronie (stały między zapisami). */
   id: string;
@@ -31,9 +34,10 @@ export interface SectionDef<D extends Values = Values> {
   app?: boolean;
   /**
    * Czy sekcja może mieć własne kolory (SMTailor: „Kolory” sekcji). Domyślnie tak, gdy wygląd ma `sectionColors`.
-   * `false` dla sekcji, które nie biorą kolorów z wyglądu (np. mapa, osadzony film).
+   * `false` dla sekcji, które nie biorą kolorów z wyglądu (np. mapa, osadzony film). Mapa ról (np.
+   * `{ accent: 'menuColor' }`) zmienia, które pole wyglądu zmienia dana rola w tej sekcji.
    */
-  colors?: boolean;
+  colors?: boolean | ColorMap;
   fields: FieldMap;
   render: ComponentType<SectionProps<D>>;
 }
@@ -45,6 +49,11 @@ export interface ScreenDef {
   description?: string;
   /** Ekran wspólny dla wszystkich stron (np. menu i stopka). */
   global?: boolean;
+  /**
+   * Czy ekran może mieć własne kolory (SMTailor: „Kolory” ekranu) — jak `colors` sekcji. Kolory dostaje element
+   * z `useEditable({ kind: 'screen', screen })`. Domyślnie tak, gdy wygląd ma `sectionColors`.
+   */
+  colors?: boolean | ColorMap;
   fields: FieldMap;
 }
 
@@ -119,6 +128,8 @@ export interface SiteContent {
   theme?: Values;
   pages?: Record<string, { sections?: unknown[] }>;
   screens?: Record<string, Values>;
+  /** Własne kolory ekranów (rodzaj ekranu → wygląd). */
+  screenStyles?: Record<string, SectionStyle>;
 }
 
 /** Treść połączona z definicjami: każde pole ma wartość, nieznane sekcje i pola są pominięte. */
@@ -126,6 +137,8 @@ export interface ResolvedContent {
   theme: Values;
   pages: Record<string, { sections: SectionInstance[] }>;
   screens: Record<string, Values>;
+  /** Tylko ekrany z własnymi kolorami. */
+  screenStyles: Record<string, SectionStyle>;
 }
 
 export interface SiteManifest {
@@ -134,9 +147,12 @@ export interface SiteManifest {
   name: string;
   /** `sectionColors`: role kolorów sekcji → pole wyglądu (tylko gdy strona pozwala na kolory sekcji). */
   theme: { fields: FieldJson[]; defaults: Values; sectionColors?: Partial<Record<ColorRole, string>> };
-  /** `colors`: czy sekcja może mieć własne kolory. */
-  sections: { type: string; label: string; description?: string; category?: string; app: boolean; colors: boolean; fields: FieldJson[]; defaults: Values }[];
-  screens: { type: string; label: string; description?: string; global: boolean; fields: FieldJson[]; defaults: Values }[];
+  /**
+   * `colors`: czy sekcja albo ekran może mieć własne kolory; `colorFields`: role, które w tym elemencie zmieniają
+   * inne pola wyglądu niż `theme.sectionColors` (gdy element ma własną mapę).
+   */
+  sections: { type: string; label: string; description?: string; category?: string; app: boolean; colors: boolean; colorFields?: ColorMap; fields: FieldJson[]; defaults: Values }[];
+  screens: { type: string; label: string; description?: string; global: boolean; colors: boolean; colorFields?: ColorMap; fields: FieldJson[]; defaults: Values }[];
   pages: { id: string; path: string; title: string; group?: string; kind: 'sections' | 'screen'; screen?: string; previewPath: string; sections?: SectionInstance[] }[];
 }
 
@@ -189,7 +205,9 @@ export interface Site {
    * Wygląd sekcji z własnymi kolorami: zmienne CSS, które różnią się od zmiennych strony, i role ustawione
    * w sekcji. Bez własnych kolorów — puste.
    */
-  sectionCss(theme: Values, style?: SectionStyle): { vars: Record<string, string>; colors: Partial<Record<ColorRole, string>> };
+  sectionCss(theme: Values, style?: SectionStyle, type?: string): { vars: Record<string, string>; colors: Partial<Record<ColorRole, string>> };
+  /** To samo dla ekranu aplikacji (kolory z `screenStyles`). */
+  screenCss(theme: Values, type: string, style?: SectionStyle): { vars: Record<string, string>; colors: Partial<Record<ColorRole, string>> };
   /** Opis dla SMTailor: pola sekcji, ekranów i wyglądu, strony i ich sekcje na start. */
   manifest(): SiteManifest;
 }
@@ -244,13 +262,26 @@ export function defineSite(def: SiteDef): Site {
 
   const themeFields = def.theme?.fields || {};
   checkFields('theme', themeFields, problems);
-  const sectionColors: Partial<Record<ColorRole, string>> = {};
-  for (const [role, key] of Object.entries(def.theme?.sectionColors || {})) {
-    if (!(COLOR_ROLES as readonly string[]).includes(role)) problems.push(`theme.sectionColors.${role}: nieznana rola (${COLOR_ROLES.join(', ')})`);
-    else if (themeFields[key as string]?.type !== 'color') problems.push(`theme.sectionColors.${role}: „${key}” ma być polem koloru wyglądu`);
-    else sectionColors[role as ColorRole] = key as string;
-  }
+  const colorMap = (at: string, raw: unknown): ColorMap => {
+    const out: ColorMap = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const [role, key] of Object.entries(raw as Record<string, unknown>)) {
+      if (!(COLOR_ROLES as readonly string[]).includes(role)) problems.push(`${at}.${role}: nieznana rola (${COLOR_ROLES.join(', ')})`);
+      else if (themeFields[key as string]?.type !== 'color') problems.push(`${at}.${role}: „${key}” ma być polem koloru wyglądu`);
+      else out[role as ColorRole] = key as string;
+    }
+    return out;
+  };
+  const sectionColors = colorMap('theme.sectionColors', def.theme?.sectionColors);
   const hasSectionColors = Object.keys(sectionColors).length > 0;
+  // Mapa ról elementu: mapa strony z własnymi zmianami; `colors: false` — bez kolorów.
+  const mapOf = (at: string, colors: boolean | ColorMap | undefined): ColorMap => {
+    if (colors === false) return {};
+    const own = typeof colors === 'object' ? colorMap(`${at}.colors`, colors) : {};
+    return { ...sectionColors, ...own };
+  };
+  const sectionMaps = new Map<string, ColorMap>([...sections.values()].map((s) => [s.type, mapOf(`sections.${s.type}`, s.colors)]));
+  const screenMaps = new Map<string, ColorMap>([...screens.values()].map((s) => [s.type, mapOf(`screens.${s.type}`, s.colors)]));
 
   const pages = new Map<string, PageDef>();
   const paths = new Set<string>();
@@ -283,19 +314,41 @@ export function defineSite(def: SiteDef): Site {
   const defaultSections = (page: PageDef): SectionInstance[] =>
     (page.sections || []).map((s, index) => ({ id: `${s.type}-${index + 1}`, type: s.type, data: sanitizeValues(sections.get(s.type)!.fields, s.data) }));
 
-  const sectionTakesColors = (section: SectionDef<any>) => hasSectionColors && section.colors !== false;
+  const EMPTY: ColorMap = {};
+  const hasRoles = (map: ColorMap | undefined) => Boolean(map && Object.keys(map).length);
+  const ownMap = (colors: boolean | ColorMap | undefined) => (typeof colors === 'object' ? { ...colors } : undefined);
 
-  // Tylko kolory #RRGGBB i tylko role, które strona obsługuje.
-  const sectionStyle = (section: SectionDef<any>, raw: unknown): SectionStyle | undefined => {
-    if (!sectionTakesColors(section) || !raw || typeof raw !== 'object') return undefined;
+  // Tylko kolory #RRGGBB i tylko role, które element obsługuje.
+  const styleFor = (map: ColorMap, raw: unknown): SectionStyle | undefined => {
+    if (!hasRoles(map) || !raw || typeof raw !== 'object') return undefined;
     const colors = (raw as { colors?: unknown }).colors;
     if (!colors || typeof colors !== 'object') return undefined;
     const clean: Partial<Record<ColorRole, string>> = {};
-    for (const role of Object.keys(sectionColors) as ColorRole[]) {
+    for (const role of Object.keys(map) as ColorRole[]) {
       const value = safeColor((colors as Record<string, unknown>)[role]);
       if (value) clean[role] = value;
     }
     return Object.keys(clean).length ? { colors: clean } : undefined;
+  };
+  const sectionStyle = (section: SectionDef<any>, raw: unknown) => styleFor(sectionMaps.get(section.type) || EMPTY, raw);
+
+  // Zmienne CSS, które różnią się od zmiennych strony, gdy pola wyglądu z mapy mają kolory elementu.
+  const cssFor = (theme: Values, style: SectionStyle | undefined, map: ColorMap) => {
+    const colors = style?.colors || {};
+    const overrides: Values = {};
+    const used: Partial<Record<ColorRole, string>> = {};
+    for (const role of Object.keys(map) as ColorRole[]) {
+      const value = safeColor(colors[role]);
+      if (!value) continue;
+      overrides[map[role]!] = value;
+      used[role] = value;
+    }
+    if (!Object.keys(used).length) return { vars: {}, colors: {} };
+    const base = site.css(theme);
+    const next = site.css({ ...theme, ...overrides });
+    const vars: Record<string, string> = {};
+    for (const [key, value] of Object.entries(next)) if (base[key] !== value) vars[key] = value;
+    return { vars, colors: used };
   };
 
   const resolveSections = (page: PageDef, stored: unknown): SectionInstance[] => {
@@ -335,11 +388,15 @@ export function defineSite(def: SiteDef): Site {
     },
     resolve(content) {
       const raw = content && typeof content === 'object' ? content : {};
-      const out: ResolvedContent = { theme: sanitizeValues(themeFields, raw.theme), pages: {}, screens: {} };
+      const out: ResolvedContent = { theme: sanitizeValues(themeFields, raw.theme), pages: {}, screens: {}, screenStyles: {} };
       for (const page of pages.values()) {
         if (page.sections) out.pages[page.id] = { sections: resolveSections(page, raw.pages?.[page.id]?.sections) };
       }
-      for (const screen of screens.values()) out.screens[screen.type] = sanitizeValues(screen.fields, raw.screens?.[screen.type]);
+      for (const screen of screens.values()) {
+        out.screens[screen.type] = sanitizeValues(screen.fields, raw.screens?.[screen.type]);
+        const style = styleFor(screenMaps.get(screen.type) || EMPTY, raw.screenStyles?.[screen.type]);
+        if (style) out.screenStyles[screen.type] = style;
+      }
       return out;
     },
     css(theme) {
@@ -350,22 +407,11 @@ export function defineSite(def: SiteDef): Site {
           .map(([key, value]) => [key, String(value).replace(/[;{}<>]/g, '')]),
       );
     },
-    sectionCss(theme, style) {
-      const colors = style?.colors || {};
-      const overrides: Values = {};
-      const used: Partial<Record<ColorRole, string>> = {};
-      for (const role of Object.keys(sectionColors) as ColorRole[]) {
-        const value = safeColor(colors[role]);
-        if (!value) continue;
-        overrides[sectionColors[role]!] = value;
-        used[role] = value;
-      }
-      if (!Object.keys(used).length) return { vars: {}, colors: {} };
-      const base = site.css(theme);
-      const next = site.css({ ...theme, ...overrides });
-      const vars: Record<string, string> = {};
-      for (const [key, value] of Object.entries(next)) if (base[key] !== value) vars[key] = value;
-      return { vars, colors: used };
+    sectionCss(theme, style, type) {
+      return cssFor(theme, style, type ? sectionMaps.get(type) || EMPTY : sectionColors);
+    },
+    screenCss(theme, type, style) {
+      return cssFor(theme, style, screenMaps.get(type) || EMPTY);
     },
     manifest() {
       return {
@@ -379,7 +425,8 @@ export function defineSite(def: SiteDef): Site {
           ...(s.description ? { description: s.description } : {}),
           ...(s.category ? { category: s.category } : {}),
           app: Boolean(s.app),
-          colors: sectionTakesColors(s),
+          colors: hasRoles(sectionMaps.get(s.type)),
+          ...(ownMap(s.colors) && hasRoles(sectionMaps.get(s.type)) ? { colorFields: ownMap(s.colors) } : {}),
           fields: fieldsJson(s.fields || {}),
           defaults: defaultValues(s.fields || {}),
         })),
@@ -388,6 +435,8 @@ export function defineSite(def: SiteDef): Site {
           label: s.label,
           ...(s.description ? { description: s.description } : {}),
           global: Boolean(s.global),
+          colors: hasRoles(screenMaps.get(s.type)),
+          ...(ownMap(s.colors) && hasRoles(screenMaps.get(s.type)) ? { colorFields: ownMap(s.colors) } : {}),
           fields: fieldsJson(s.fields || {}),
           defaults: defaultValues(s.fields || {}),
         })),
