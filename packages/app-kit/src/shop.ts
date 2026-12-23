@@ -392,13 +392,23 @@ export function storefrontRouter(client: () => ShopClient, options: StorefrontRo
   const router: Router = options.express.Router();
   router.use(options.express.json({ limit: '64kb' }));
   const ipOf = options.clientIp ?? ((req: Request) => String(req.ip || ''));
+  let warned = false;
   const send = (res: Response, run: () => Promise<unknown>, status = 200) => {
-    run().then(
+    Promise.resolve()
+      .then(run)
+      .then(
       (result) => {
         res.set('Cache-Control', 'no-store');
         res.status(status).json(result);
       },
       (error) => {
+        if ((error as { code?: string })?.code === 'SHOP_NOT_CONNECTED') {
+          // Kupujący nie musi wiedzieć o kluczach; programista widzi przyczynę w logach (raz).
+          if (!warned) (options.logger ?? console).warn(`[smtailor] sklep: ${(error as Error).message}`);
+          warned = true;
+          res.status(503).json({ code: 'SHOP_UNAVAILABLE', message: 'Sklep jest chwilowo niedostępny.' });
+          return;
+        }
         if (error instanceof ShopApiError) {
           // Kupujący dostaje komunikat sklepu, ale nie szczegóły klucza ani uprawnień.
           const status = error.status === 401 || error.status === 403 ? 503 : error.status;

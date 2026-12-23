@@ -205,5 +205,12 @@ test('bez klucza sklepu: kit.shop.client wyjaśnia, co zrobić; ceny nie lecą',
   assert.equal(lonely.shop.configured, false);
   assert.throws(() => lonely.shop.client, /Połącz ze sklepem/);
   assert.deepEqual(lonely.capabilities().shop, { connected: false, events: false });
+  const app = express();
+  app.use('/api/shop', lonely.shop.storefrontRouter());
+  const site = await serve(app);
+  const res = await site.request('GET', '/api/shop/catalog');
+  await site.close();
+  assert.equal(res.status, 503);
+  assert.deepEqual(res.body, { code: 'SHOP_UNAVAILABLE', message: 'Sklep jest chwilowo niedostępny.' });
   assert.equal(mongoose.connection.readyState, 1);
 });
