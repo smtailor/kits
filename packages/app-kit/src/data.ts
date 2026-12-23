@@ -494,7 +494,9 @@ export class ResourceService {
     const job = await this.runner().get(id);
     const resource = this.resource(job.resource, ctx);
     const action = resource.actions.get(job.action);
-    if (!action || !this.canAction(resource, action, ctx)) throw forbidden('Nie możesz przerwać tego zadania.');
+    // Zadanie z kodu (kit.startJob) nie ma przycisku: przerwać może ten, kto może edytować zasób.
+    const may = action ? this.canAction(resource, action, ctx) : this.can(resource, 'update', ctx);
+    if (!may) throw forbidden('Nie możesz przerwać tego zadania.');
     return { job: await this.runner().cancel(id) };
   }
 

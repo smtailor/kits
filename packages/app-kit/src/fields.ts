@@ -64,6 +64,11 @@ export interface FieldDef {
   maxItems?: number;
   /** Wartość startowa w nowym wierszu listy (np. `true` dla „Włączony”). */
   default?: unknown;
+  /**
+   * Pole widać w panelu tylko przy tych wartościach innych pól, np. `{ type: ['CPU', 'Motherboard'] }`.
+   * Ukrycie dotyczy tylko panelu: zapisana wartość zostaje.
+   */
+  visibleIf?: Record<string, unknown | unknown[]>;
 }
 
 export interface NormalizedField {
@@ -92,6 +97,7 @@ export interface NormalizedField {
   itemLabel?: string;
   maxItems?: number;
   default?: unknown;
+  visibleIf?: Record<string, unknown[]>;
   /** Jak wartość jest zapisana w bazie (z modelu Mongoose): wpływa na rzutowanie id. */
   storage?: 'objectId' | 'string' | 'number' | 'other';
 }
@@ -132,6 +138,7 @@ export function normalizeField(key: string, def: FieldDef): NormalizedField {
     ...(def.itemLabel ? { itemLabel: def.itemLabel } : {}),
     ...(def.maxItems !== undefined ? { maxItems: def.maxItems } : {}),
     ...(def.default !== undefined ? { default: def.default } : {}),
+    ...(def.visibleIf ? { visibleIf: Object.fromEntries(Object.entries(def.visibleIf).map(([k, v]) => [k, Array.isArray(v) ? v : [v]])) } : {}),
   };
 }
 

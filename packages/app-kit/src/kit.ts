@@ -7,12 +7,12 @@ import { ResourceService } from './data';
 import { DefinitionError, userError } from './errors';
 import { publicField } from './fields';
 import { internalModels, type InternalModels } from './internal-models';
-import { JobRunner } from './jobs';
+import { JobRunner, type PublicJob } from './jobs';
 import { Metrics, type MetricDef } from './metrics';
 import { DEFAULT_LEVELS, normalizeResource, type NormalizedResource, type ResourceDef } from './resource';
 import { buildRouter } from './router';
 import { SettingsStore, type SettingsChangeHandler, type SettingsDef } from './settings';
-import { allowed, type Actor, type Ctx, type Level, type Logger } from './types';
+import { allowed, type Actor, type Ctx, type JobHandle, type Level, type Logger } from './types';
 import { describeEnv, platformEnv, type EnvSpecMap, type EnvValues } from './env';
 import { SmtailorPasses, safeSmtailorUrl, type SmtailorOptions } from './smtailor';
 import { SITE_CONTRACT, SiteStore, type SiteOptions } from './site';
@@ -110,6 +110,7 @@ export class Kit {
   private readonly problems: string[] = [];
   private readonly pendingMetrics: [string, MetricDef][] = [];
   private service: ResourceService | null = null;
+  private jobs: JobRunner | null = null;
   private builtRouter: Router | null = null;
   private readonly logger: Logger;
 
@@ -202,7 +203,33 @@ export class Kit {
     problems.push(...errors);
     this.problems.splice(0, this.problems.length, ...problems);
     for (const warning of warnings) this.logger.warn(`[smtailor] ⚠ ${warning}`);
-    this.service = new ResourceService(this.mongoose, this.resources, this.audit, new JobRunner(() => this.models, () => this.audit, this.logger));
+    this.jobs = new JobRunner(() => this.models, () => this.audit, this.logger);
+    this.service = new ResourceService(this.mongoose, this.resources, this.audit, this.jobs);
+  }
+
+  /**
+   * Zadanie w tle uruchomione z kodu aplikacji (np. harmonogram co 6 godzin), nie z przycisku.
+   * Panel pokazuje je nad listą zasobu `resource` z paskiem postępu i przyciskiem „Przerwij”,
+   * jak akcje z `background: true`. `work` dostaje `job` (progress, cancelled) i kontekst „system”.
+   */
+  async startJob(
+    resource: string,
+    options: { label: string; action?: string; actor?: string },
+    work: (job: JobHandle, ctx: Ctx) => Promise<string | { message?: string } | void>,
+  ): Promise<PublicJob> {
+    this.prepare();
+    if (!this.resources.has(resource)) throw new Error(`startJob: nie ma zasobu „${resource}”.`);
+    const ctx = this.context({ id: 'system', name: options.actor || 'Harmonogram', level: 'owner', via: 'system' });
+    return this.jobs!.start({ resource, action: options.action || 'system', label: options.label, ctx }, async (job, jobCtx) => {
+      const result = await work(job, jobCtx);
+      return typeof result === 'string' ? { message: result } : result || {};
+    });
+  }
+
+  /** Trwające zadania zasobu (np. żeby harmonogram nie startował drugi raz). */
+  async runningJobs(resource: string): Promise<PublicJob[]> {
+    this.prepare();
+    return this.jobs!.list(resource, { active: true });
   }
 
   /** Sprawdza opis panelu bez uruchamiania serwera (np. w CI). */

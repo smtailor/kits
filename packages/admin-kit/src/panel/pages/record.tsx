@@ -25,7 +25,7 @@ function FormFields({
 }) {
   return (
     <>
-      {groupBySection(fields).map((group, gi) => (
+      {groupBySection(fields, { ...(detail?.item.values ?? {}), ...form }).map((group, gi) => (
         <fieldset key={group.section ?? `g${gi}`} className="form-section">
           {group.section ? <legend>{group.section}</legend> : null}
           <div className="form-grid">
@@ -265,7 +265,7 @@ export function RecordPage({ resource, id }: { resource: ResourceMeta; id: strin
 
       {tab === 'data' && !editing ? (
         <div className="card">
-          {groupBySection(resource.fields).map((group, gi) => (
+          {groupBySection(resource.fields, detail.item.values).map((group, gi) => (
             <section key={group.section ?? `g${gi}`} className="detail-section">
               {group.section ? <h2 className="section-title">{group.section}</h2> : null}
               <dl className="detail-grid">

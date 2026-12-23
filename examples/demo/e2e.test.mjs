@@ -241,9 +241,13 @@ test('nowe elementy panelu: frazy, zdjęcie, lista wierszy, zakładki, wykres, z
   await page.getByRole('tab', { name: 'Dane' }).waitFor();
   await page.locator('.chip', { hasText: 'dostawczy' }).waitFor();
   assert.equal(await page.locator('.table-compact tbody tr').count(), 2);
+  assert.equal(await page.getByText('Liczba osi').count(), 0, 'liczbę osi widać tylko przy ciężarowym');
 
-  // Edycja: frazy bez powtórek, zdjęcie, błąd przy polu wiersza, nowy wiersz przesunięty wyżej.
+  // Edycja: pole zależne od innego, frazy bez powtórek, zdjęcie, błąd przy polu wiersza, nowy wiersz przesunięty wyżej.
   await page.getByRole('button', { name: 'Edytuj' }).click();
+  assert.equal(await page.getByLabel('Liczba osi').count(), 0);
+  await page.getByLabel('Rodzaj').selectOption('truck');
+  await page.getByLabel('Liczba osi').fill('3');
   await page.getByLabel('Słowa kluczowe').fill('dostawczy\nchłodnia\nDostawczy\n');
   await page.getByLabel('Zdjęcie').fill(`${base}/demo/van.svg`);
   await page.locator('.image-input img').waitFor();
@@ -266,6 +270,8 @@ test('nowe elementy panelu: frazy, zdjęcie, lista wierszy, zakładki, wykres, z
   assert.deepEqual(saved.keywords, ['dostawczy', 'chłodnia']);
   assert.deepEqual(saved.tyreSets.map((t) => t.code), ['lato', 'zapas', 'zima']);
   assert.equal(saved.tyreSets[0].pressure, 3.5);
+  assert.equal(saved.kind, 'truck');
+  assert.equal(saved.axles, 3);
   assert.deepEqual(saved.tyreSets[0].internal, { supplier: 'demo' }, 'dane spoza opisu zostają');
   await shot(page, '10-pojazd-dane');
 
@@ -311,6 +317,12 @@ test('nowe elementy panelu: frazy, zdjęcie, lista wierszy, zakładki, wykres, z
   process.env.DEMO_JOB_DELAY = '40';
   await nav(page, 'Pojazdy');
   await page.getByRole('button', { name: 'Przegląd floty' }).click();
+  const review = page.getByRole('dialog');
+  assert.equal(await review.getByLabel('Zakres').inputValue(), 'quick', 'wartość startowa pola akcji');
+  assert.equal(await review.getByLabel('Notatka do przeglądu').count(), 0);
+  await review.getByLabel('Zakres').selectOption('full');
+  await review.getByLabel('Notatka do przeglądu').fill('Opony zimowe');
+  await review.getByRole('button', { name: 'Przegląd floty' }).click();
   await toast(page, 'Przejrzano');
   delete process.env.DEMO_JOB_DELAY;
   assert.deepEqual(page.errors, []);

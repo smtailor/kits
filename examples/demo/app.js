@@ -25,6 +25,8 @@ const Vehicle = mongoose.models.Vehicle || mongoose.model('Vehicle', new mongoos
   year: String,
   vin: String,
   plate: String,
+  kind: { type: String, default: 'van' },
+  axles: Number,
   mass: { type: new mongoose.Schema({ tyres: { type: Number, default: 0 }, batteries: { type: Number, default: 0 } }, { _id: false, strict: false }), default: () => ({}) },
   keywords: { type: [String], default: [] },
   photo: String,
@@ -128,6 +130,9 @@ function createKit(options = {}) {
       model: { type: 'text', label: 'Model' },
       year: { type: 'text', label: 'Rocznik', pattern: /^\d{4}$/, patternMessage: 'Podaj rok, np. 2019.' },
       plate: { type: 'text', label: 'Rejestracja' },
+      kind: { type: 'select', label: 'Rodzaj', options: { car: 'Osobowy', van: 'Dostawczy', truck: 'Ciężarowy' } },
+      // Liczbę osi widać tylko przy ciężarowym.
+      axles: { type: 'number', label: 'Liczba osi', integer: true, min: 2, max: 6, visibleIf: { kind: ['truck'] } },
       vin: { type: 'text', label: 'VIN', sensitive: true },
       companyId: { type: 'ref', resource: 'companies', label: 'Właściciel', required: true },
       'mass.tyres': { type: 'number', label: 'Opony', unit: 'kg', min: 0, section: 'Masy odpadów' },
@@ -205,6 +210,10 @@ function createKit(options = {}) {
         label: 'Przegląd floty',
         global: true,
         background: true,
+        input: {
+          depth: { type: 'select', label: 'Zakres', options: { quick: 'Szybki', full: 'Pełny' }, required: true, default: 'quick' },
+          note: { type: 'text', label: 'Notatka do przeglądu', visibleIf: { depth: ['full'] } },
+        },
         run: async (_none, _input, ctx) => {
           const ids = (await Vehicle.find({ deletedAt: null }, { _id: 1 }).lean()).map((v) => v._id);
           for (let i = 0; i < ids.length; i++) {

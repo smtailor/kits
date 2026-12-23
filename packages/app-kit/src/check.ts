@@ -94,6 +94,13 @@ export function checkResources(resources: Map<string, NormalizedResource>): { er
     };
 
     for (const field of resource.fields.values()) checkField(field, `${resource.name}.${field.key}`, true);
+    for (const field of resource.fields.values()) {
+      for (const other of Object.keys(field.visibleIf || {})) {
+        if (other === field.key || !resource.fields.has(other)) {
+          errors.push(`${resource.name}.${field.key}.visibleIf: nie ma pola „${other}”${suggestion(other, [...resource.fields.keys()])}`);
+        }
+      }
+    }
     for (const action of resource.actions.values()) {
       for (const field of action.input) checkField(field, `${resource.name}.actions.${action.name}.input.${field.key}`, false);
     }

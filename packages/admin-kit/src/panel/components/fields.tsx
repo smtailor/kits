@@ -66,6 +66,20 @@ export function initialForm(fields: Field[], values: Record<string, unknown> = {
   return Object.fromEntries(fields.map((f) => [f.key, toForm(f, values[f.key])]));
 }
 
+/** Wartości startowe pól z `default` (formularz akcji). */
+export function fieldDefaults(fields: Field[]): Record<string, unknown> {
+  return Object.fromEntries(fields.filter((f) => f.default !== undefined).map((f) => [f.key, f.default]));
+}
+
+/** Czy pole widać przy obecnych wartościach (warunek `visibleIf`). Wartości z API albo z formularza. */
+export function isFieldVisible(field: Field, values: Record<string, unknown>): boolean {
+  if (!field.visibleIf) return true;
+  return Object.entries(field.visibleIf).every(([key, allowed]) => {
+    const current = values[key];
+    return allowed.some((value) => String(value) === String(current ?? ''));
+  });
+}
+
 /** Zmienione pola (do PATCH). */
 export function changedValues(fields: Field[], form: FormState, original: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -507,7 +521,8 @@ function ListValue({ field, rows }: { field: Field; rows: Record<string, unknown
 }
 
 /** Pola pogrupowane według `section`. */
-export function groupBySection(fields: Field[]): { section?: string; fields: Field[] }[] {
+export function groupBySection(fields: Field[], values?: Record<string, unknown>): { section?: string; fields: Field[] }[] {
+  if (values) fields = fields.filter((field) => isFieldVisible(field, values));
   const groups = new Map<string | undefined, Field[]>();
   for (const field of fields) {
     if (!groups.has(field.section)) groups.set(field.section, []);

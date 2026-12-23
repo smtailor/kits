@@ -162,7 +162,11 @@ variants: {
 },
 ```
 
-Wspólne opcje: `label`, `help`, `placeholder`, `required`, `readOnly`, `createOnly`, `section`, `sensitive` (wartość zamaskowana w dzienniku). Klucz może być ścieżką w podschemacie (`'masy.opony'`). Pola spoza `fields` nie trafiają do panelu, a pól ukrytych w modelu (`select: false`, np. hasła) nie da się opisać.
+Wspólne opcje: `label`, `help`, `placeholder`, `required`, `readOnly`, `createOnly`, `section`, `sensitive` (wartość zamaskowana w dzienniku), `visibleIf` i `default`.
+
+**Pole zależne od innego (`visibleIf`).** `socket: { type: 'text', visibleIf: { type: ['CPU', 'Motherboard'] } }` — panel pokazuje pole tylko przy tych wartościach pola `type` (w formularzu od razu po zmianie). Ukrycie dotyczy tylko panelu, zapisana wartość zostaje. **Wartość startowa (`default`)** działa w nowym wierszu listy i w formularzu akcji.
+
+Klucz może być ścieżką w podschemacie (`'masy.opony'`). Pola spoza `fields` nie trafiają do panelu, a pól ukrytych w modelu (`select: false`, np. hasła) nie da się opisać.
 
 ## Zasób: wszystkie opcje
 
@@ -209,6 +213,17 @@ search: {
     return 'Znaleziono 42 oferty.';
   },
 },
+```
+
+Zadanie w tle można też uruchomić z kodu, np. z harmonogramu. Panel pokaże je nad listą zasobu tak samo; przerwać może osoba z prawem edycji zasobu:
+
+```js
+if (!(await kit.runningJobs('czesci')).length) {
+  await kit.startJob('czesci', { label: 'Odświeżanie cen', action: 'refresh' }, async (job) => {
+    await job.progress(0, parts.length);
+    return 'Odświeżono 15 części.';
+  });
+}
 ```
 
 Postęp zapisuje się najwyżej raz na sekundę. Zadanie, które przestało dawać znaki życia (np. restart serwera), panel pokazuje jako przerwane. Błąd spoza `kit.userError` osoba widzi jako „Błąd serwera”, a szczegóły zostają w logach. Akcja zbiorcza w tle liczy postęp sama, rekord po rekordzie. Zadania znikają po 30 dniach.

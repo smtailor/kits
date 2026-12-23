@@ -3,7 +3,7 @@ import { ApiError } from '../api';
 import { usePanel } from '../context';
 import { plural } from '../format';
 import type { ActionMeta, ActionOutput, Job, ResourceMeta } from '../types';
-import { FieldInput, formPayload, initialForm, type FormState } from './fields';
+import { FieldInput, fieldDefaults, formPayload, initialForm, isFieldVisible, type FormState } from './fields';
 import { JobProgress } from './jobs';
 import { Button, Dialog, Icon } from './ui';
 
@@ -42,7 +42,7 @@ export function ActionDialog({
   onDone: (output: ActionOutput) => void;
 }) {
   const { api, notify } = usePanel();
-  const [form, setForm] = useState<FormState>(() => initialForm(action.input, initial));
+  const [form, setForm] = useState<FormState>(() => initialForm(action.input, { ...fieldDefaults(action.input), ...initial }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -154,7 +154,7 @@ export function ActionDialog({
           </p>
         ) : null}
         {action.confirm ? <p className="confirm-text">{action.confirm}</p> : action.danger && !action.input.length ? <p className="confirm-text">Na pewno?</p> : null}
-        {action.input.map((field, index) => (
+        {action.input.filter((field) => isFieldVisible(field, form)).map((field, index) => (
           <FieldInput
             key={field.key}
             field={field}

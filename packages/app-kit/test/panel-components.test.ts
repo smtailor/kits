@@ -4,6 +4,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import { pricingRules, pricingSettings, priceFromCost, smtailor } from '../src';
+import { normalizeField, publicField } from '../src/fields';
 import { asEdit, asView, clearDb, serve, startDb, stopDb, testAuth, type TestClient } from './helpers';
 
 // Części z podwariantami, oferty powiązane z częścią — jak w aplikacji z wyszukiwaniem cen.
@@ -16,12 +17,13 @@ const Offer = mongoose.models.TOffer || mongoose.model('TOffer', new mongoose.Sc
 
 let db: MongoMemoryServer;
 let api: TestClient;
+let kit: ReturnType<typeof smtailor>;
 let release: (() => void) | null = null;
 let gate: Promise<void> = Promise.resolve();
 
 before(async () => {
   db = await startDb();
-  const kit = smtailor({ name: 'Test', mongoose, express, accounts: false, authenticate: testAuth, logger: { info() {}, warn() {}, error() {} } });
+  kit = smtailor({ name: 'Test', mongoose, express, accounts: false, authenticate: testAuth, logger: { info() {}, warn() {}, error() {} } });
   kit.defineResource('parts', {
     model: Part,
     label: { one: 'Część', many: 'Części' },
@@ -151,6 +153,15 @@ test('manifest: tags, image, list z polami wiersza, zakładki, akcje w tle', asy
   assert.equal(parts.actions.find((a: any) => a.name === 'search').background, true);
 });
 
+test('visibleIf: warunek widoczności w opisie pola, sprawdzanie nazw pól', () => {
+  const field = normalizeField('socket', { type: 'text', visibleIf: { type: 'CPU', mode: ['a', 'b'] } });
+  assert.deepEqual(publicField(field).visibleIf, { type: ['CPU'], mode: ['a', 'b'] });
+  assert.equal(publicField(normalizeField('name', { type: 'text' })).visibleIf, undefined);
+  const other = smtailor({ name: 'X', mongoose, express, accounts: false, authenticate: testAuth, logger: { info() {}, warn() {}, error() {} } });
+  other.defineResource('things', { model: Part, fields: { name: { type: 'text' }, image: { type: 'image', visibleIf: { nme: ['x'] } } } });
+  assert.match(other.check().errors.join('\n'), /things\.image\.visibleIf: nie ma pola „nme” \(chodziło o „name”\?\)/);
+});
+
 test('tags: z tablicy albo linii, bez pustych i powtórek, limity', async () => {
   const created = await api.request('POST', '/smtailor/admin/parts', { name: 'RTX 3060', queries: 'rtx 3060\n\nRTX 3060\n rtx 3060 12gb ' }, asEdit);
   assert.equal(created.status, 200, JSON.stringify(created.body));
@@ -259,6 +270,35 @@ test('akcje w tle: od razu numer zadania, postęp, wynik, przerwanie, błąd bez
   assert.equal(forbidden.status, 403);
   const audit = await api.request('GET', '/smtailor/admin/_audit?resource=parts', undefined, asEdit);
   assert.ok(audit.body.items.some((e: any) => e.op === 'action:searchAll'));
+});
+
+test('zadanie z kodu (harmonogram): widać je w panelu, postęp, przerwanie, lista trwających', async () => {
+  await assert.rejects(kit.startJob('brak', { label: 'X' }, async () => {}), /nie ma zasobu/);
+  let stop!: () => void;
+  const gate = new Promise<void>((resolve) => (stop = resolve));
+  let sawCancel = false;
+  const job = await kit.startJob('parts', { label: 'Odświeżanie cen', action: 'refresh' }, async (handle, ctx) => {
+    assert.equal(ctx.actor.via, 'system');
+    await handle.progress(1, 3, 'Pierwsza');
+    await gate;
+    sawCancel = await handle.cancelled();
+    return 'Gotowe.';
+  });
+  assert.equal(job.status, 'running');
+  assert.equal(job.actor.name, 'Harmonogram');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual((await kit.runningJobs('parts')).map((j) => j.id), [job.id]);
+  const seen = await api.request('GET', '/smtailor/admin/parts/_jobs?active=1', undefined, asView);
+  assert.ok(seen.body.items.some((j: any) => j.id === job.id && j.label === 'Odświeżanie cen'));
+  const denied = await api.request('POST', `/smtailor/admin/_jobs/${job.id}/cancel`, {}, asView);
+  assert.equal(denied.status, 403);
+  const cancel = await api.request('POST', `/smtailor/admin/_jobs/${job.id}/cancel`, {}, asEdit);
+  assert.equal(cancel.body.job.cancelRequested, true);
+  stop();
+  const finished = await waitJob(job.id, 'cancelled');
+  assert.equal(sawCancel, true);
+  assert.equal(finished.action, 'refresh');
+  assert.deepEqual(await kit.runningJobs('parts'), []);
 });
 
 test('marża od ceny sprzedaży: 15% z 85 zł = 100 zł; ustawienia z polem „Marża liczona”', () => {

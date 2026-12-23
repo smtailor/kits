@@ -42,8 +42,10 @@ export interface Field {
   itemKey?: string;
   itemLabel?: string;
   maxItems?: number;
-  /** Wartość startowa w nowym wierszu listy. */
+  /** Wartość startowa: w nowym wierszu listy i w formularzu akcji. */
   default?: unknown;
+  /** Pole widać tylko przy tych wartościach innych pól (np. `{ type: ['CPU'] }`). */
+  visibleIf?: Record<string, unknown[]>;
 }
 
 export interface ActionMeta {
