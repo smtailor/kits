@@ -6,6 +6,7 @@
     "packages/app-kit",
     "packages/admin-kit",
     "packages/site-kit",
+    "packages/cli",
     "examples/demo"
   ],
   "scripts": {

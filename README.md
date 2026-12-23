@@ -6,6 +6,10 @@ Otwarte biblioteki SMTailor do budowania aplikacji z panelem administracyjnym. A
 | --------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | [`@smtailor/app-kit`](packages/app-kit)       | backend: zmienne środowiskowe, zasoby i akcje panelu, ustawienia, liczby, konta, dziennik     |
 | [`@smtailor/admin-kit`](packages/admin-kit)   | panel administracyjny rysowany z opisu udostępnianego przez app-kit                           |
+| [`@smtailor/site-kit`](packages/site-kit)     | strona edytowana w SMTailor: sekcje, ekrany aplikacji, wygląd, podgląd na żywo                |
+| [`@smtailor/cli`](packages/cli)               | narzędzie programisty projektu: `smtailor dev`, `check`, `rename`, `create`, `upgrade`        |
+
+Nowy projekt zaczyna się od szablonu [smtailor/project-template](https://github.com/smtailor/project-template) — w SMTailor przyciskiem „Nowy projekt”.
 
 ## Praca w repozytorium
 

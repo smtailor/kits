@@ -1,0 +1,26 @@
+{
+  "name": "@smtailor/cli",
+  "version": "0.1.0",
+  "description": "Narzędzie programisty projektów SMTailor: praca lokalna (API, baza, strona), sprawdzenie jak w CI, nazwa projektu, nowe wersje bibliotek.",
+  "license": "MIT",
+  "author": "SMTailor",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/smtailor/kits.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/smtailor/kits/tree/main/packages/cli#readme",
+  "keywords": ["smtailor", "cli"],
+  "type": "commonjs",
+  "main": "src/index.js",
+  "bin": {
+    "smtailor": "bin/smtailor.js"
+  },
+  "files": ["bin", "src", "README.md"],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}
