@@ -264,9 +264,9 @@ function niceTicks(min: number, max: number, count = 5): number[] {
   const raw = (max - min) / count;
   const power = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? raw;
-  const start = Math.floor(min / step) * step;
+  // Liczone krotnościami kroku (bez sumowania), więc skrajne podziałki zawsze obejmują dane.
   const ticks: number[] = [];
-  for (let v = start; v <= max + step * 0.5; v += step) ticks.push(Number(v.toFixed(10)));
+  for (let n = Math.floor(min / step + 1e-9); n <= Math.ceil(max / step - 1e-9); n++) ticks.push(Number((n * step).toFixed(10)));
   return ticks;
 }
 
@@ -291,6 +291,8 @@ function useWidth<T extends HTMLElement>() {
 export function LineChart({ data, format, unit }: { data: ChartData; format?: string; unit?: string }) {
   const { ref, width } = useWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
+  // Punkty o północy UTC to dni (np. miesięczne zestawienie): w tabeli bez godziny.
+  const daysOnly = data.points.every((p) => /T00:00:00(\.000)?Z$/.test(p.at));
   const [asTable, setAsTable] = useState(false);
   const color = (index: number) => (index < SERIES_SLOTS ? `var(--series-${index + 1})` : 'var(--muted)');
 
@@ -382,8 +384,8 @@ export function LineChart({ data, format, unit }: { data: ChartData; format?: st
         <DataTable
           data={{
             type: 'table',
-            columns: [{ key: '__at', label: 'Data', format: 'datetime' }, ...data.series.map((s) => ({ key: s.key, label: s.label, format: (format ?? 'number') as 'number', unit }))],
-            rows: [...data.points].reverse().map((p) => ({ __at: p.at, ...p.values })),
+            columns: [{ key: '__at', label: 'Data', format: daysOnly ? 'date' : 'datetime' }, ...data.series.map((s) => ({ key: s.key, label: s.label, format: (format ?? 'number') as 'number', unit }))],
+            rows: [...data.points].reverse().map((p) => ({ __at: daysOnly ? p.at.slice(0, 10) : p.at, ...p.values })),
           }}
         />
       ) : (

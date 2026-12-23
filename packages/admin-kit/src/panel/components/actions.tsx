@@ -48,6 +48,7 @@ export function ActionDialog({
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ActionOutput | null>(null);
   const [job, setJob] = useState<Job | null>(null);
+  const [jobFinished, setJobFinished] = useState(false);
   const skipForm = !needsDialog(action, target);
   const started = useRef(false);
 
@@ -108,11 +109,12 @@ export function ActionDialog({
         <JobProgress
           initial={job}
           onFinish={(finished) => {
+            setJobFinished(true);
             notify(finished.message || 'Gotowe.', finished.status === 'done' ? 'success' : 'error');
             onDone({});
           }}
         />
-        <p className="muted small">Możesz zamknąć to okno — zadanie działa dalej, a postęp widać na liście.</p>
+        {jobFinished ? null : <p className="muted small">Możesz zamknąć to okno — zadanie działa dalej, a postęp widać na liście.</p>}
       </Dialog>
     );
   }

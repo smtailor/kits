@@ -66,6 +66,8 @@ export class JobRunner {
     });
     const id = idString(doc._id);
     let last = 0;
+    // Ostatnia znana liczba pozycji: po udanym końcu licznik pokazuje „N z N”, nie ostatni krok w toku.
+    let knownTotal: number | null = null;
     const handle: JobHandle = {
       id,
       progress: async (done, total, message) => {
@@ -74,7 +76,10 @@ export class JobRunner {
         if (!finished && now - last < PROGRESS_EVERY_MS) return;
         last = now;
         const set: Record<string, unknown> = { done: Math.max(0, Math.floor(Number(done) || 0)), heartbeatAt: new Date() };
-        if (total !== undefined) set.total = total === null ? null : Math.max(0, Math.floor(Number(total) || 0));
+        if (total !== undefined) {
+          set.total = total === null ? null : Math.max(0, Math.floor(Number(total) || 0));
+          knownTotal = set.total as number | null;
+        }
         if (message !== undefined) set.message = String(message).slice(0, 500);
         await Job.updateOne({ _id: doc._id }, { $set: set });
       },
@@ -101,7 +106,9 @@ export class JobRunner {
         } finally {
           clearInterval(heartbeat);
         }
-        await Job.updateOne({ _id: doc._id }, { $set: { status, message: message.slice(0, 500), finishedAt: new Date(), heartbeatAt: new Date() } }).catch((error: unknown) =>
+        const result: Record<string, unknown> = { status, message: message.slice(0, 500), finishedAt: new Date(), heartbeatAt: new Date() };
+        if (status === 'done' && knownTotal !== null) result.done = knownTotal;
+        await Job.updateOne({ _id: doc._id }, { $set: result }).catch((error: unknown) =>
           this.logger.error?.('[smtailor] nie udało się zapisać wyniku zadania:', error),
         );
       })();

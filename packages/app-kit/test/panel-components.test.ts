@@ -86,6 +86,16 @@ before(async () => {
         },
       },
       broken: { label: 'Zepsuta', background: true, run: async () => { throw new Error('tajny szczegół'); } },
+      // Postęp liczony od zera (przed krokiem): po udanym końcu i tak „4 z 4”.
+      countFromZero: {
+        label: 'Od zera',
+        background: true,
+        global: true,
+        run: async (_r, _input, ctx) => {
+          await ctx.job!.progress(0, 4, 'Start');
+          return 'Koniec.';
+        },
+      },
     },
   });
   kit.defineResource('offers', {
@@ -226,6 +236,10 @@ test('akcje w tle: od razu numer zadania, postęp, wynik, przerwanie, błąd bez
   assert.equal(job.total, 2);
   assert.match(job.message, /Wykonano dla 2 z 2/);
   assert.deepEqual((await Part.find().sort({ name: 1 }).lean()).map((p: any) => p.name), ['A ✓', 'B ✓']);
+  const fromZero = await api.request('POST', '/smtailor/admin/parts/_actions/countFromZero', {}, asEdit);
+  const counted = await waitJob(fromZero.body.job.id);
+  assert.equal(counted.status, 'done');
+  assert.equal(counted.done, 4, 'po udanym końcu licznik pokazuje wszystkie pozycje');
 
   hold();
   const global = await api.request('POST', '/smtailor/admin/parts/_actions/searchAll', {}, asEdit);
