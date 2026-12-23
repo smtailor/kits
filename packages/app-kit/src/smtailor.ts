@@ -1,4 +1,4 @@
-import { createPublicKey, verify, type KeyObject } from 'node:crypto';
+import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto';
 import { KitError } from './errors';
 import { LEVELS, type Actor, type Level, type Logger } from './types';
 
@@ -66,6 +66,11 @@ function rejected(): KitError {
   return new KitError(401, 'SMTAILOR_PASS', 'Przepustka SMTailor jest nieważna. Odśwież stronę w SMTailor.');
 }
 
+/** Suma SHA-256 treści (base64url) — porównywana z `bh` w przepustce zdarzenia. */
+export function bodyHash(body: Buffer | string): string {
+  return createHash('sha256').update(typeof body === 'string' ? Buffer.from(body) : body).digest('base64url');
+}
+
 function decodePart(part: string): any {
   return JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 }
@@ -120,19 +125,15 @@ export class SmtailorPasses {
     return this.keys.get(kid) ?? null;
   }
 
-  /** Sprawdza przepustkę dla zapytania i zwraca osobę panelu. Każdy błąd to 401 bez szczegółów. */
-  async verify(token: string, request: { method: string; path: string }): Promise<Actor> {
-    const fail = (reason: string): never => {
-      this.logger.warn(`[smtailor] odrzucona przepustka: ${reason}`);
-      throw rejected();
-    };
-    const parts = token.split('.');
+  /** Podpis, wystawca, odbiorca, czas i zapytanie (metoda, ścieżka) — wspólne dla przepustek i zdarzeń. */
+  private async signedClaims(token: string, request: { method: string; path: string }, fail: (reason: string) => never): Promise<any> {
+    const parts = String(token || '').split('.');
     if (parts.length !== 3) fail('zły format');
     let header: any;
-    let pass: SmtailorPass;
+    let claims: any;
     try {
       header = decodePart(parts[0]);
-      pass = decodePart(parts[1]);
+      claims = decodePart(parts[1]);
     } catch {
       return fail('zły format');
     }
@@ -149,13 +150,41 @@ export class SmtailorPasses {
     if (!ok) fail('zły podpis');
 
     const now = Math.floor(this.now() / 1000);
-    if (trimSlash(String(pass!.iss || '')) !== this.issuer) fail('inny wystawca');
-    if (pass!.aud !== this.projectId) fail('przepustka dla innej aplikacji');
-    if (typeof pass!.exp !== 'number' || typeof pass!.iat !== 'number') fail('brak czasu ważności');
-    if (pass!.exp < now - CLOCK_SKEW_S) fail('wygasła');
-    if (pass!.iat > now + CLOCK_SKEW_S) fail('wystawiona w przyszłości');
-    if (pass!.exp - pass!.iat > MAX_LIFETIME_S) fail('za długi czas ważności');
-    if (String(pass!.htm).toUpperCase() !== request.method.toUpperCase() || pass!.htu !== request.path) fail('przepustka na inne zapytanie');
+    if (trimSlash(String(claims?.iss || '')) !== this.issuer) fail('inny wystawca');
+    if (claims.aud !== this.projectId) fail('przepustka dla innej aplikacji');
+    if (typeof claims.exp !== 'number' || typeof claims.iat !== 'number') fail('brak czasu ważności');
+    if (claims.exp < now - CLOCK_SKEW_S) fail('wygasła');
+    if (claims.iat > now + CLOCK_SKEW_S) fail('wystawiona w przyszłości');
+    if (claims.exp - claims.iat > MAX_LIFETIME_S) fail('za długi czas ważności');
+    if (String(claims.htm).toUpperCase() !== request.method.toUpperCase() || claims.htu !== request.path) fail('przepustka na inne zapytanie');
+    return claims;
+  }
+
+  /**
+   * Zdarzenie ze sklepu SMTailor (POST /shop/events): podpis platformy, ten projekt, ta ścieżka
+   * i suma treści (`bh`) zgodna z treścią zapytania — treści nie da się podmienić po drodze.
+   */
+  async verifyEvent(token: string, body: Buffer | string, request: { path: string }): Promise<{ id: string; businessId?: string }> {
+    const fail = (reason: string): never => {
+      this.logger.warn(`[smtailor] odrzucone zdarzenie sklepu: ${reason}`);
+      throw new KitError(401, 'SMTAILOR_EVENT', 'Zdarzenie nie pochodzi z SMTailor.');
+    };
+    const claims = await this.signedClaims(token, { method: 'POST', path: request.path }, fail);
+    if (claims.typ !== 'shop-event' || claims.sub !== 'smtailor:shop') fail('to nie jest zdarzenie sklepu');
+    if (typeof claims.bh !== 'string' || claims.bh !== bodyHash(body)) fail('treść nie zgadza się z podpisem');
+    if (typeof claims.jti !== 'string' || !claims.jti) fail('brak numeru zdarzenia');
+    return { id: claims.jti, ...(typeof claims.biz === 'string' ? { businessId: claims.biz } : {}) };
+  }
+
+  /** Sprawdza przepustkę dla zapytania i zwraca osobę panelu. Każdy błąd to 401 bez szczegółów. */
+  async verify(token: string, request: { method: string; path: string }): Promise<Actor> {
+    const fail = (reason: string): never => {
+      this.logger.warn(`[smtailor] odrzucona przepustka: ${reason}`);
+      throw rejected();
+    };
+    const pass: SmtailorPass = await this.signedClaims(token, request, fail);
+    // Zdarzenia sklepu mają własny typ — nie są przepustką osoby.
+    if ((pass as any).typ) fail('to nie jest przepustka osoby');
     if (!LEVELS.includes(pass!.level)) fail('nieznany poziom');
     if (typeof pass!.sub !== 'string' || !pass!.sub || typeof pass!.name !== 'string') fail('brak osoby');
 

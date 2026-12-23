@@ -10,11 +10,12 @@ import { internalModels, type InternalModels } from './internal-models';
 import { Metrics, type MetricDef } from './metrics';
 import { DEFAULT_LEVELS, normalizeResource, type NormalizedResource, type ResourceDef } from './resource';
 import { buildRouter } from './router';
-import { SettingsStore, type SettingsDef } from './settings';
+import { SettingsStore, type SettingsChangeHandler, type SettingsDef } from './settings';
 import { allowed, type Actor, type Ctx, type Level, type Logger } from './types';
 import { describeEnv, platformEnv, type EnvSpecMap, type EnvValues } from './env';
 import { SmtailorPasses, safeSmtailorUrl, type SmtailorOptions } from './smtailor';
 import { SITE_CONTRACT, SiteStore, type SiteOptions } from './site';
+import { KitShop, type KitShopOptions } from './shop-kit';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const KIT_VERSION: string = require('../package.json').version;
@@ -53,6 +54,11 @@ export interface KitOptions {
   site?: boolean | SiteOptions;
   /** Po ilu dniach usuwać wpisy dziennika zmian. Domyślnie nigdy. */
   auditRetentionDays?: number;
+  /**
+   * Sklep SMTailor (`kit.shop`): domyślnie z SMTAILOR_API_URL i SMTAILOR_SHOP_KEY. `false` wyłącza
+   * także odbiór powiadomień o zamówieniach (POST /smtailor/shop/events).
+   */
+  shop?: false | KitShopOptions;
   logger?: Logger;
 }
 
@@ -67,6 +73,7 @@ export interface KitInternals {
   service: ResourceService;
   resources: Map<string, NormalizedResource>;
   site: SiteStore | null;
+  shop: KitShop | null;
 }
 
 /**
@@ -95,6 +102,8 @@ export class Kit {
   private readonly auth: LocalAuth | null;
   private readonly passes: SmtailorPasses | null;
   private readonly site: SiteStore | null;
+  /** Sklep SMTailor: klient API, pośrednik sprzedaży, powiadomienia o zamówieniach i ceny z kosztów. */
+  readonly shop: KitShop;
   private readonly resourceDefs = new Map<string, ResourceDef>();
   private readonly resources = new Map<string, NormalizedResource>();
   private readonly problems: string[] = [];
@@ -118,6 +127,7 @@ export class Kit {
     this.auth = this.options.accounts ? new LocalAuth(() => this.models, () => this.audit, this.options.sessionHours!) : null;
     this.passes = this.createPasses();
     this.site = options.site ? new SiteStore(() => this.models, () => this.audit, options.site === true ? {} : options.site) : null;
+    this.shop = new KitShop(options.shop ?? {}, platformEnv(), () => this.models, this.settingsStore, () => this.passes, () => this.express, this.logger);
   }
 
   private createPasses(): SmtailorPasses | null {
@@ -163,6 +173,15 @@ export class Kit {
   /** Wartości grupy ustawień (z domyślnymi). */
   settings<T = Record<string, unknown>>(group: string): Promise<T> {
     return this.settingsStore.values(group) as Promise<T>;
+  }
+
+  /**
+   * Reakcja na zapis ustawień grupy (np. przeliczenie cen). Zwrócony tekst trafia do odpowiedzi
+   * panelu i do dziennika; błąd nie cofa zapisu — panel pokaże „Ustawienia zapisane, ale …”.
+   */
+  onSettingsChange(group: string, handler: SettingsChangeHandler): this {
+    this.settingsStore.onChange(group, handler);
+    return this;
   }
 
   /** Błąd dla panelu, do rzucenia z hooków i akcji. */
@@ -229,6 +248,7 @@ export class Kit {
       service: this.service!,
       resources: this.resources,
       site: this.site,
+      shop: this.options.shop === false ? null : this.shop,
     };
   }
 
@@ -240,6 +260,8 @@ export class Kit {
       project: this.options.project ?? null,
       auth: { accounts: Boolean(this.auth), smtailor: Boolean(this.passes) },
       ...(this.site ? { site: { contract: SITE_CONTRACT } } : {}),
+      // Sklep SMTailor: czy aplikacja ma klucz i czy odbiera powiadomienia o zamówieniach.
+      shop: { connected: this.options.shop !== false && this.shop.configured, events: this.options.shop !== false && Boolean(this.passes) },
     };
   }
 

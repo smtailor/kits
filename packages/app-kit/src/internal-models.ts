@@ -7,6 +7,7 @@ export interface InternalModels {
   Audit: Model<any>;
   Setting: Model<any>;
   Site: Model<any>;
+  ShopEvent: Model<any>;
 }
 
 export function internalModels(mongoose: Mongoose, connection: Connection, options: { auditRetentionDays?: number } = {}): InternalModels {
@@ -100,11 +101,25 @@ export function internalModels(mongoose: Mongoose, connection: Connection, optio
     { versionKey: false, minimize: false },
   );
 
+  // Zdarzenia ze sklepu SMTailor (numery już obsłużonych — powtórki są pomijane), 30 dni.
+  const shopEventSchema = new Schema(
+    {
+      _id: { type: String },
+      type: String,
+      status: { type: String, enum: ['processing', 'done'], default: 'processing' },
+      receivedAt: { type: Date, default: Date.now },
+      doneAt: Date,
+    },
+    { versionKey: false },
+  );
+  shopEventSchema.index({ receivedAt: 1 }, { expireAfterSeconds: 30 * 86400 });
+
   return {
     Admin: model('SmtailorKitAdmin', adminSchema, 'smtailor_admins'),
     Session: model('SmtailorKitSession', sessionSchema, 'smtailor_sessions'),
     Audit: model('SmtailorKitAudit', auditSchema, 'smtailor_audit'),
     Setting: model('SmtailorKitSetting', settingSchema, 'smtailor_settings'),
     Site: model('SmtailorKitSite', siteSchema, 'smtailor_site'),
+    ShopEvent: model('SmtailorKitShopEvent', shopEventSchema, 'smtailor_shop_events'),
   };
 }

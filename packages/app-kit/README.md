@@ -216,6 +216,67 @@ module.exports = smtailor({ name: 'eKomis', env });
 - Konta panelu w aplikacji działają dalej. Zła przepustka nigdy nie przechodzi na ciasteczko panelu.
 - `smtailor: false` wyłącza wejście. Do testów: `smtailor: { apiUrl, projectId }`.
 
+## Sklep SMTailor (`kit.shop`)
+
+Aplikacja może prowadzić produkty i ceny w sklepie SMTailor i sprzedawać przez niego:
+koszyk, płatności, dostawy, zwroty, e-maile i statystyki zostają w SMTailor. Właściciel widzi
+w Sklepie produkty i bieżące ceny. Klucz sklepu (`SMTAILOR_SHOP_KEY`) wpisuje SMTailor
+przyciskiem „Połącz ze sklepem” w panelu admina. Projekt nie deklaruje go w `src/env.js`.
+
+```js
+const { smtailor, pricingSettings } = require('@smtailor/app-kit');
+
+// Ustawienia cen w panelu aplikacji: marża ogólna i dla kategorii, minimalny zysk, zaokrąglenie.
+kit.defineSettings('pricing', pricingSettings({ categories: [{ key: 'gpu', label: 'Karty graficzne' }] }));
+
+// Skąd brać koszty (np. ceny dostawców z bazy aplikacji). Po zapisaniu ustawień cen kit przelicza
+// ceny i wysyła do sklepu tylko różnice; wynik widać po zapisie i w dzienniku.
+kit.shop.pricing({
+  costs: async () => (await Part.find().lean()).map((part) => ({ externalId: part.sku, cost: part.cost, category: part.group, stock: part.stock })),
+});
+
+// Pośrednik sprzedaży dla strony: klucz zostaje na serwerze, IP kupującego idzie do sklepu.
+app.use('/api/shop', kit.shop.storefrontRouter());
+
+// Powiadomienia o zamówieniach (podpisane przez SMTailor, każde obsłużone raz).
+kit.shop.on('order.paid', async (event) => Build.create({ order: event.data.order.number }));
+
+// Import i aktualizacje — np. w skrypcie albo zadaniu co godzinę.
+await kit.shop.client.importProducts(parts, { createCategories: true });
+await kit.shop.pushPrices();
+```
+
+- **Klient.** `kit.shop.client` to `ShopClient`:
+  - `info()`;
+  - `listProducts({ q, category, managed, params })`, `allProducts()`, `getProduct(externalId)`;
+  - `importProducts(products, { removeMissing, createCategories })`, `upsertProduct()`, `removeProduct()`;
+  - `updatePrices(items)`, `job(id)`, `log()`;
+  - `orders()`, `order(id)`.
+
+  Bez klucza wyrzuca błąd 503 `SHOP_NOT_CONNECTED` z podpowiedzią, co zrobić.
+- **Produkty.**
+  - Ceny są w groszach. `externalId` to numer w aplikacji albo u dostawcy.
+  - `params` to parametry do filtrowania, np. `{ 'pc.socket': 'AM5', 'pc.tdp': 105, 'pc.ddr': ['DDR5'] }`.
+  - Wariant ma `options` i własny `externalId`.
+  - Ponowny import tego samego numeru zachowuje warianty, więc koszyki i zamówienia działają dalej.
+- **Ceny.**
+  - `priceFromCost(cost, rules, category)` liczy cenę z kosztu.
+  - `pricingRules(values)` zamienia ustawienia na zasady.
+  - `kit.shop.priceList()` pokazuje, co poszłoby do sklepu.
+  - `pushPrices()` wysyła ceny partiami po 2000.
+  - Zaokrąglenia: `none`, `zl` (do pełnych złotych w górę), `99` (…,99 zł), `9` (…9 zł), `10` (do dziesiątek).
+- **Powiadomienia.**
+  - Trafiają na `POST /smtailor/shop/events`.
+  - Zdarzenia: `order.created`, `order.paid`, `order.expired`, `order.cancelled`, `order.fulfillment`.
+  - Podpis Ed25519 platformy jest wystawiony na tę ścieżkę i tę treść (`bh` = SHA-256).
+  - Przepustka zdarzenia nie wpuszcza do panelu, a przepustka osoby nie jest zdarzeniem.
+  - Powtórka tego samego zdarzenia nie wywołuje obsługi drugi raz (kolekcja `smtailor_shop_events`, 30 dni).
+  - Błąd w obsłudze daje odpowiedź 500, więc SMTailor ponowi wysyłkę.
+- **Ustawienia.**
+  - `kit.onSettingsChange(grupa, (values, ctx, { before, changed }) => …)` pozwala reagować na zapis ustawień.
+  - Zwrócony tekst trafia do odpowiedzi (`notice`) i do dziennika.
+- `shop: false` wyłącza sklep. Do testów: `shop: { apiUrl, key }`.
+
 ## Bezpieczeństwo
 
 - **Sesje.** Sesja to losowy token w ciasteczku `HttpOnly; SameSite=Strict` (z `Secure` za HTTPS). W bazie zapisywany jest tylko jego skrót. Wygasa po 12 godzinach (`sessionHours`).
@@ -223,7 +284,7 @@ module.exports = smtailor({ name: 'eKomis', env });
 - **CSRF.** Każde żądanie zmieniające dane musi mieć nagłówek `X-Smtailor-Admin: 1`. Panel z admin-kit wysyła go sam.
 - **Przepustki SMTailor.** Podpis Ed25519, odbiorca = projekt, ważność najwyżej 5 minut, metoda i ścieżka zapytania w treści. Klucze publiczne są pobierane z `SMTAILOR_API_URL` tylko przez HTTPS (HTTP wyłącznie na localhost) i trzymane w pamięci 10 minut.
 - **Dziennik.** Każda zmiana, akcja i logowanie trafia do dziennika (kolekcja `smtailor_audit`). Retencję ustawia `auditRetentionDays`.
-- **Kolekcje.** app-kit tworzy w bazie aplikacji kolekcje `smtailor_admins`, `smtailor_sessions`, `smtailor_audit` i `smtailor_settings`.
+- **Kolekcje.** app-kit tworzy w bazie aplikacji kolekcje `smtailor_admins`, `smtailor_sessions`, `smtailor_audit`, `smtailor_settings` i (gdy sklep jest połączony) `smtailor_shop_events`.
 
 ## API (kontrakt `smtailor.admin/1`)
 
@@ -241,6 +302,7 @@ module.exports = smtailor({ name: 'eKomis', env });
 | `GET /admin/:zasób/_lookup`                       | wybór rekordu dla pola `ref`                |
 | `GET /admin/_settings`, `PATCH /admin/_settings/:grupa` | ustawienia                            |
 | `GET /admin/_metrics`, `GET /admin/_audit`        | liczby, dziennik zmian                      |
+| `POST /shop/events`                               | powiadomienia sklepu SMTailor (przepustka zdarzenia) |
 
 Błędy mają postać `{ error: { code, message, fields? } }`. Komunikaty są po polsku i można je pokazać osobie.
 

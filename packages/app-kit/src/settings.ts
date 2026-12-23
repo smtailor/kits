@@ -13,7 +13,18 @@ export interface SettingsDef {
   access?: { read?: AccessRule; update?: AccessRule };
   /** Pola dostępne bez logowania pod `/public/settings` (np. dla frontendu). */
   public?: string[];
+  /**
+   * Po zapisie, gdy coś się zmieniło (np. przeliczenie cen w sklepie). Tekst z wyniku trafia do
+   * dziennika i do odpowiedzi (`notice`). Błąd nie cofa zapisu — panel pokazuje go jako uwagę.
+   */
+  onChange?: SettingsChangeHandler;
 }
+
+export type SettingsChangeHandler = (
+  values: Record<string, unknown>,
+  ctx: Ctx,
+  change: { before: Record<string, unknown>; changed: string[] },
+) => void | string | Promise<void | string>;
 
 interface NormalizedSettings {
   group: string;
@@ -28,6 +39,7 @@ const CACHE_MS = 5000;
 export class SettingsStore {
   private readonly groups = new Map<string, NormalizedSettings>();
   private readonly cache = new Map<string, { at: number; values: Record<string, unknown> }>();
+  private readonly listeners = new Map<string, SettingsChangeHandler[]>();
 
   constructor(
     private readonly models: () => InternalModels,
@@ -65,6 +77,30 @@ export class SettingsStore {
 
   has(group: string) {
     return this.groups.has(group);
+  }
+
+  /** Dodatkowa obsługa zmiany grupy (np. `kit.shop.pricing`). */
+  onChange(group: string, handler: SettingsChangeHandler) {
+    this.listeners.set(group, [...(this.listeners.get(group) || []), handler]);
+  }
+
+  private async afterChange(settings: NormalizedSettings, ctx: Ctx, before: Record<string, unknown>, changed: string[]): Promise<string | undefined> {
+    const handlers = [...(settings.def.onChange ? [settings.def.onChange] : []), ...(this.listeners.get(settings.group) || [])];
+    if (!handlers.length) return undefined;
+    const notes: string[] = [];
+    const values = await this.values(settings.group);
+    for (const handler of handlers) {
+      try {
+        const note = await handler({ ...values }, ctx, { before, changed });
+        if (typeof note === 'string' && note.trim()) notes.push(note.trim());
+      } catch (error) {
+        notes.push(`Ustawienia zapisane, ale ${error instanceof KitError ? error.message : 'dalsze kroki po zapisie nie powiodły się'}${error instanceof KitError ? '' : ` (${(error as Error)?.message || error})`}`);
+      }
+    }
+    if (!notes.length) return undefined;
+    const notice = notes.join('\n');
+    await this.audit().write({ ctx, resource: '_settings', recordId: settings.group, recordTitle: settings.def.label, op: 'settings', message: notice });
+    return notice;
   }
 
   /** Wartości z bazy połączone z domyślnymi. */
@@ -145,7 +181,9 @@ export class SettingsStore {
       if (!sameValue(a, b)) diff.push({ field: key, label: field.label, before: field.sensitive ? '••••' : a, after: field.sensitive ? '••••' : b });
     }
     if (diff.length) await this.audit().write({ ctx, resource: '_settings', recordId: group, recordTitle: settings.def.label, op: 'settings', changes: diff });
-    return (await this.list(ctx)).find((s) => s.group === group);
+    const notice = diff.length ? await this.afterChange(settings, ctx, before, diff.map((item) => item.field)) : undefined;
+    const view = (await this.list(ctx)).find((s) => s.group === group);
+    return view && notice ? { ...view, notice } : view;
   }
 
   /** Publiczne pola ustawień (bez logowania). */

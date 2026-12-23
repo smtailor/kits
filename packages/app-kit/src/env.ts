@@ -269,5 +269,7 @@ export function platformEnv(source: NodeJS.ProcessEnv = process.env) {
     projectId: source.SMTAILOR_PROJECT_ID || undefined,
     publicUrl: source.SMTAILOR_PUBLIC_URL || undefined,
     apiUrl: source.SMTAILOR_API_URL || undefined,
+    /** Klucz sklepu SMTailor (wpisuje go SMTailor przyciskiem „Połącz ze sklepem”). */
+    shopKey: source.SMTAILOR_SHOP_KEY || undefined,
   };
 }

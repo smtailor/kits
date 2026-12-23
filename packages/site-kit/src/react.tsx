@@ -15,6 +15,8 @@ import {
 } from './protocol.js';
 
 export { fill, paragraphs, lines } from './format.js';
+// Sklep SMTailor: katalog i koszyk.
+export { useShopCatalog, useCart } from './shop-react.js';
 
 type SiteState = {
   site: Site;

@@ -3,7 +3,39 @@ export { userError, KitError, DefinitionError } from './errors';
 export { SmtailorPasses, type SmtailorOptions, type SmtailorPass } from './smtailor';
 export type { FieldDef, FieldType, SelectOptions } from './fields';
 export type { ResourceDef, ActionDef, ActionResult, ResourceHooks, NamedFilterDef, Where } from './resource';
-export type { SettingsDef } from './settings';
+export type { SettingsDef, SettingsChangeHandler } from './settings';
+export {
+  ShopClient,
+  ShopStorefront,
+  ShopApiError,
+  storefrontRouter,
+  priceFromCost,
+  pricingSettings,
+  pricingRules,
+  ROUNDING_OPTIONS,
+  SHOP_API_PATH,
+  SHOP_EVENT_TYPES,
+  type ShopClientOptions,
+  type ShopProductInput,
+  type ShopVariantInput,
+  type ShopPriceItem,
+  type ShopProduct,
+  type ShopVariant,
+  type ShopJob,
+  type ShopJobResult,
+  type ShopInfo,
+  type ShopEvent,
+  type ShopEventType,
+  type ShopEventHandler,
+  type ProductsQuery,
+  type ProductParams,
+  type ParamValue,
+  type PricingRules,
+  type PriceRounding,
+  type Grosze,
+} from './shop';
+export { KitShop, pushSummary, type KitShopOptions, type CostItem, type PricingOptions, type PushResult } from './shop-kit';
+export { bodyHash } from './smtailor';
 export { SITE_CONTRACT, checkSiteContent, type SiteOptions } from './site';
 export type { MetricDef } from './metrics';
 export type { Actor, Ctx, Level, AccessRule } from './types';

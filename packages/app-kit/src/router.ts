@@ -39,6 +39,19 @@ export function buildRouter(kit: Kit): Router {
     );
   };
 
+  // Powiadomienia ze sklepu SMTailor: podpisane przez platformę (bez nagłówka panelu), treść surowa —
+  // jej suma jest w podpisie, więc parsujemy ją dopiero po sprawdzeniu.
+  if (internals.shop && internals.passes) {
+    const shop = internals.shop;
+    router.post('/shop/events', express.raw({ type: () => true, limit: '512kb' }), (req: Request, res: Response) => {
+      res.set('Cache-Control', 'no-store');
+      shop.receive(req).then(
+        (result) => res.json(result),
+        (error) => sendError(res, error),
+      );
+    });
+  }
+
   router.use((req: Request, res: Response, next: NextFunction) => {
     res.set('Cache-Control', 'no-store');
     res.set('X-Content-Type-Options', 'nosniff');

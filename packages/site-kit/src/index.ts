@@ -20,3 +20,16 @@ export type {
 export { fill, paragraphs, lines } from './format.js';
 export { SITE_CONTRACT, KIT_VERSION, PREVIEW_PARAM, DEFAULT_PREVIEW_ORIGINS, COLOR_ROLES, originAllowed, isEditorMessage, targetKey, parseTargetKey } from './protocol.js';
 export type { PreviewTarget, PreviewBox, PreviewMode, ColorRole, SiteMessage, EditorMessage } from './protocol.js';
+export {
+  createShopApi,
+  formatPrice,
+  matchesParam,
+  filterByParams,
+  addToCart,
+  setCartQuantity,
+  cartSummary,
+  readCart,
+  writeCart,
+  ShopError,
+} from './shop.js';
+export type { ShopApi, ShopCatalog, CatalogProduct, CatalogVariant, CartLine, CartItem, OrderInput, ParamValue, ParamCondition, Grosze } from './shop.js';

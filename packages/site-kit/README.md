@@ -135,6 +135,51 @@ const layout = defineScreen({ type: 'layout', label: 'Menu i stopka', colors: { 
 Mapa łączy się z `theme.sectionColors` (ta sama składnia działa w `defineSection`); `colors: false` wyłącza kolory
 ekranu.
 
+## Sklep SMTailor
+
+Strona sprzedaje przez sklep SMTailor za pośrednictwem serwera aplikacji
+(`kit.shop.storefrontRouter()` z `@smtailor/app-kit`, zwykle pod `/api/shop`). Klucz sklepu nie trafia do przeglądarki.
+Ceny są w groszach.
+
+```tsx
+import { filterByParams, formatPrice } from '@smtailor/site-kit';
+import { useCart, useShopCatalog } from '@smtailor/site-kit/react';
+
+function Procesory({ socket }: { socket: string }) {
+  const { catalog, error } = useShopCatalog('/api/shop');
+  const cart = useCart(catalog);
+  if (error) return <p>{error.message}</p>;
+  const list = filterByParams(catalog?.products ?? [], { 'pc.socket': socket, 'pc.tdp': { max: 120 } });
+  return (
+    <>
+      {list.map((product) => (
+        <button key={product.id} disabled={!product.inStock} onClick={() => cart.add(product.variants[0].id)}>
+          {product.name} — {formatPrice(product.price)}
+        </button>
+      ))}
+      <p>W koszyku: {cart.count} szt., {formatPrice(cart.subtotal)}</p>
+    </>
+  );
+}
+```
+
+- **Klient.** `createShopApi(adres)` ma metody:
+  - `catalog()`, `quote({ lines, deliveryId, codes })`;
+  - `placeOrder(dane, kluczIdempotencji?)`, `order(token)`, `pay(token)`, `withdraw(token, dane)`;
+  - `points(zapytanie)`.
+
+  Błędy to `ShopError` z `code` i `message` po polsku, gotowym do pokazania.
+- **Koszyk.**
+  - `useCart(catalog, storageKey?)` zapamiętuje koszyk w przeglądarce.
+  - Ma metody `add`, `set`, `remove`, `replace` (np. cały zestaw z konfiguratora) i `clear`.
+  - Zwraca `items` z problemami (`missing`, `stock`), `subtotal`, `count` i `ok`.
+  - Ostateczną kwotę z promocjami i dostawą liczy sklep: `quote()`. `expectedTotal` w zamówieniu chroni przed zmianą ceny w międzyczasie.
+- **Parametry.**
+  - `filterByParams(produkty, { klucz: wartość | [lista] | { min, max } })` filtruje produkty.
+  - Wielkość liter nie ma znaczenia.
+  - Parametr z listą wartości (np. `pc.ddr: ['DDR4', 'DDR5']`) pasuje, gdy pasuje którakolwiek z nich.
+- Funkcje bez Reacta (`addToCart`, `setCartQuantity`, `cartSummary`, `readCart`, `writeCart`) działają też poza Reactem.
+
 ## Podgląd w edytorze SMTailor
 
 Edytor otwiera stronę w ramce z `?smtailor-preview=1`. Strona wysyła mu opis (`site.manifest()`: pola, ekrany, strony
