@@ -1,6 +1,6 @@
 {
   "name": "@smtailor/app-kit",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Backend aplikacji w SMTailor: zmienne środowiskowe, zasoby i akcje dla panelu administracyjnego, ustawienia, liczby, konta adminów i dziennik zmian.",
   "license": "MIT",
   "author": "SMTailor",

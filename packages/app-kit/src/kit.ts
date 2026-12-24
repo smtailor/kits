@@ -4,7 +4,7 @@ import { AuditLog } from './audit';
 import { LocalAuth, adminsResource, minimalCtx } from './auth';
 import { checkResources } from './check';
 import { ResourceService } from './data';
-import { DefinitionError, userError } from './errors';
+import { DefinitionError, userError, type UserErrorOptions } from './errors';
 import { publicField } from './fields';
 import { internalModels, type InternalModels } from './internal-models';
 import { JobRunner, type PublicJob } from './jobs';
@@ -186,9 +186,12 @@ export class Kit {
     return this;
   }
 
-  /** Błąd dla panelu, do rzucenia z hooków i akcji. */
-  userError(message: string, fields?: Record<string, string>) {
-    return userError(message, fields);
+  /**
+   * Błąd dla panelu, do rzucenia z hooków i akcji. Drugi argument: komunikaty przy polach albo
+   * `{ fields, fix }` — `fix` to przycisk „gdzie to naprawić” przy komunikacie w SMTailor.
+   */
+  userError(message: string, extra?: Record<string, string> | UserErrorOptions) {
+    return userError(message, extra);
   }
 
   private prepare() {

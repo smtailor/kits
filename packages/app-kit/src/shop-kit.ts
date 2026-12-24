@@ -90,12 +90,27 @@ export class KitShop {
     return Boolean(this.config());
   }
 
-  /** Klient API sklepu. Bez klucza — błąd 503 z wyjaśnieniem. */
+  /**
+   * Błąd, gdy aplikacja nie ma klucza sklepu: 503 SHOP_NOT_CONNECTED ze wskazówką `fix: { target: 'shop' }`
+   * (SMTailor pokaże przy komunikacie przycisk do „Połącz ze sklepem”). Bez klucza nic nie robi.
+   */
+  assertConnected(): void {
+    if (!this.config()) {
+      throw new KitError(
+        503,
+        'SHOP_NOT_CONNECTED',
+        'Aplikacja nie jest połączona ze sklepem SMTailor (brak SMTAILOR_SHOP_KEY). Łączy ją administrator SMTailor przyciskiem „Połącz ze sklepem”.',
+        undefined,
+        { target: 'shop' },
+      );
+    }
+  }
+
+  /** Klient API sklepu. Bez klucza — błąd jak w `assertConnected()`. */
   get client(): ShopClient {
     if (this.clientInstance) return this.clientInstance;
-    const config = this.config();
-    if (!config) throw new KitError(503, 'SHOP_NOT_CONNECTED', 'Aplikacja nie jest połączona ze sklepem SMTailor (brak SMTAILOR_SHOP_KEY). Administrator SMTailor łączy ją przyciskiem „Połącz ze sklepem”.');
-    this.clientInstance = new ShopClient(config);
+    this.assertConnected();
+    this.clientInstance = new ShopClient(this.config()!);
     return this.clientInstance;
   }
 

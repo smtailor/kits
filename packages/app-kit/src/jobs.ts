@@ -1,5 +1,5 @@
 import type { AuditLog } from './audit';
-import { KitError, notFound } from './errors';
+import { KitError, notFound, type ErrorFix } from './errors';
 import type { InternalModels } from './internal-models';
 import type { Ctx, JobHandle, Logger } from './types';
 import { idString } from './util';
@@ -23,6 +23,9 @@ export interface PublicJob {
   done: number;
   total: number | null;
   message: string;
+  /** Przy nieudanym zadaniu: kod błędu (np. SHOP_NOT_CONNECTED) i wskazówka, gdzie go naprawić. */
+  code: string | null;
+  fix: ErrorFix | null;
   cancelRequested: boolean;
   actor: { id: string; name: string };
   startedAt: string;
@@ -95,6 +98,7 @@ export class JobRunner {
       void (async () => {
         let status: JobStatus = 'done';
         let message = '';
+        let failure: { code: string; fix: ErrorFix | null } | null = null;
         try {
           const result = await work(handle, ctx);
           message = result?.message || 'Gotowe.';
@@ -102,11 +106,13 @@ export class JobRunner {
         } catch (error) {
           status = 'failed';
           message = error instanceof KitError ? error.message : 'Błąd serwera. Szczegóły są w logach aplikacji.';
+          failure = error instanceof KitError ? { code: error.code, fix: error.fix ?? null } : { code: 'SERVER_ERROR', fix: null };
           if (!(error instanceof KitError)) this.logger.error?.(`[smtailor] zadanie „${info.label}” nie powiodło się:`, error);
         } finally {
           clearInterval(heartbeat);
         }
         const result: Record<string, unknown> = { status, message: message.slice(0, 500), finishedAt: new Date(), heartbeatAt: new Date() };
+        if (failure) Object.assign(result, failure);
         if (status === 'done' && knownTotal !== null) result.done = knownTotal;
         await Job.updateOne({ _id: doc._id }, { $set: result }).catch((error: unknown) =>
           this.logger.error?.('[smtailor] nie udało się zapisać wyniku zadania:', error),
@@ -163,6 +169,8 @@ export class JobRunner {
       done: doc.done ?? 0,
       total: doc.total ?? null,
       message: stale ? 'Zadanie przerwane (np. restart serwera). Uruchom je ponownie.' : doc.message || '',
+      code: stale ? null : doc.code ?? null,
+      fix: stale ? null : doc.fix ?? null,
       cancelRequested: Boolean(doc.cancelRequested),
       actor: { id: doc.actor?.id || '', name: doc.actor?.name || '' },
       startedAt: new Date(doc.startedAt).toISOString(),

@@ -128,6 +128,9 @@ export function internalModels(mongoose: Mongoose, connection: Connection, optio
       done: { type: Number, default: 0 },
       total: { type: Number, default: null },
       message: { type: String, default: '' },
+      // Błąd zadania: kod i wskazówka „gdzie to naprawić” (KitError.fix).
+      code: { type: String, default: null },
+      fix: { type: Schema.Types.Mixed, default: null },
       cancelRequested: { type: Boolean, default: false },
       actor: { id: String, name: String, via: String },
       startedAt: { type: Date, default: Date.now },

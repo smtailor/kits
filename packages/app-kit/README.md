@@ -196,6 +196,16 @@ kit.defineResource('nazwa', {
 
 **Hooki.** `beforeSave(zmiany, ctx, rekord | null)` może zmienić `zmiany` albo przerwać zapis przez `throw kit.userError('Komunikat', { pole: 'Błąd przy polu' })`. Komunikat zobaczy osoba w panelu.
 
+**Gdzie to naprawić (`fix`).** Błąd może wskazać miejsce, w którym da się usunąć jego przyczynę. SMTailor pokaże wtedy przy komunikacie przycisk (także przy zadaniu w tle, które się nie udało):
+
+```js
+throw kit.userError('Brak klucza eBay.', { fix: { target: 'env' } });              // „Zmienne i klucze” aplikacji
+throw kit.userError('Włącz wysyłkę.', { fix: { link: { resource: 'ustawienia' } } }); // widok panelu (lista z filtrami albo rekord)
+kit.shop.assertConnected();                                                           // brak klucza sklepu → „Połącz ze sklepem”
+```
+
+`target: 'shop'` prowadzi administratora SMTailor do „Połącz ze sklepem”. `label` zmienia napis na przycisku. Komunikaty przy polach podaje się wtedy jako `{ fields, fix }`.
+
 **Akcje.** Opcje to `label`, `run(rekord, input, ctx)`, `input` (pola mini-formularza), `confirm`, `bulk` (wiele rekordów naraz), `global` (bez rekordu), `danger`, `inTrash`, `level` i `visible(rekord, ctx)`. `run` zwraca tekst albo `{ message, secret: { label, value } }`. `secret` panel pokaże raz, z przyciskiem „Kopiuj” (np. hasło tymczasowe), i nie trafia ono do dziennika. Zmiany rekordu wykonane w akcji trafiają do dziennika automatycznie, a `ctx.log('…')` dopisuje komentarz.
 
 **Akcje w tle.** Z `background: true` akcja od razu oddaje numer zadania, a panel pokazuje pasek postępu z przyciskiem „Przerwij” (także po zamknięciu okna i u innych osób, nad listą i nad rekordem). W `run` jest `ctx.job`:
@@ -332,7 +342,7 @@ await kit.shop.pushPrices();
   - `updatePrices(items)`, `job(id)`, `log()`;
   - `orders()`, `order(id)`.
 
-  Bez klucza wyrzuca błąd 503 `SHOP_NOT_CONNECTED` z podpowiedzią, co zrobić.
+  Bez klucza wyrzuca błąd 503 `SHOP_NOT_CONNECTED` z podpowiedzią, co zrobić, i wskazówką `fix: { target: 'shop' }`. Ten sam błąd daje `kit.shop.assertConnected()`, np. na początku akcji „Wyślij do sklepu”.
 - **Produkty.**
   - Ceny są w groszach. `externalId` to numer w aplikacji albo u dostawcy.
   - `params` to parametry do filtrowania, np. `{ 'pc.socket': 'AM5', 'pc.tdp': 105, 'pc.ddr': ['DDR5'] }`.

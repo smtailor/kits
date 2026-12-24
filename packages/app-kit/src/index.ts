@@ -1,5 +1,6 @@
 export { smtailor, Kit, CONTRACT, ACCOUNTS_RESOURCE, type KitOptions } from './kit';
 export { userError, KitError, DefinitionError } from './errors';
+export type { ErrorFix, UserErrorOptions } from './errors';
 export { SmtailorPasses, type SmtailorOptions, type SmtailorPass } from './smtailor';
 export type { FieldDef, FieldType, SelectOptions } from './fields';
 export type { ResourceDef, ActionDef, ActionResult, ResourceHooks, NamedFilterDef, Where, ViewDef, ChartData, TableData, PanelLink } from './resource';

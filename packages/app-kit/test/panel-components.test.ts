@@ -99,6 +99,9 @@ before(async () => {
         },
       },
       broken: { label: 'Zepsuta', background: true, run: async () => { throw new Error('tajny szczegół'); } },
+      // Błąd ze wskazówką „gdzie to naprawić” (w tle i od razu).
+      noKey: { label: 'Bez klucza', background: true, run: async () => { throw kit.userError('Brak klucza eBay.', { fix: { target: 'env', label: 'Dodaj klucz' } }); } },
+      noKeyNow: { label: 'Bez klucza (od razu)', run: async () => { throw kit.userError('Brak klucza eBay.', { fix: { link: { resource: 'parts', filter: { title: 'A' } } } }); } },
       // Postęp liczony od zera (przed krokiem): po udanym końcu i tak „4 z 4”.
       countFromZero: {
         label: 'Od zera',
@@ -282,6 +285,16 @@ test('akcje w tle: od razu numer zadania, postęp, wynik, przerwanie, błąd bez
   const failed = await waitJob(one.body.job.id, 'failed');
   assert.doesNotMatch(failed.message, /tajny/);
   assert.equal(failed.recordTitle, 'A ✓');
+  assert.deepEqual([failed.code, failed.fix], ['SERVER_ERROR', null]);
+  const noKey = await api.request('POST', `/smtailor/admin/parts/${a._id}/actions/noKey`, {}, asEdit);
+  const withFix = await waitJob(noKey.body.job.id, 'failed');
+  assert.equal(withFix.message, 'Brak klucza eBay.');
+  assert.deepEqual([withFix.code, withFix.fix], ['USER_ERROR', { target: 'env', label: 'Dodaj klucz' }]);
+  const now = await api.request('POST', `/smtailor/admin/parts/${a._id}/actions/noKeyNow`, {}, asEdit);
+  assert.equal(now.status, 400);
+  assert.deepEqual(now.body.error, { code: 'USER_ERROR', message: 'Brak klucza eBay.', fix: { link: { resource: 'parts', filter: { title: 'A' } } } });
+  // Komunikaty przy polach działają jak wcześniej (same teksty = pola).
+  assert.deepEqual(kit.userError('Popraw.', { email: 'Zły e-mail' }).toJSON(), { code: 'USER_ERROR', message: 'Popraw.', fields: { email: 'Zły e-mail' } });
 
   const forbidden = await api.request('POST', `/smtailor/admin/_jobs/${global.body.job.id}/cancel`, {}, asView);
   assert.equal(forbidden.status, 403);

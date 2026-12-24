@@ -204,6 +204,8 @@ test('bez klucza sklepu: kit.shop.client wyjaśnia, co zrobić; ceny nie lecą',
   const lonely = smtailor({ name: 'Bez sklepu', mongoose, express, accounts: false, smtailor: false, shop: { apiUrl: platform.url, key: '' }, logger: { info() {}, warn() {}, error() {} } });
   assert.equal(lonely.shop.configured, false);
   assert.throws(() => lonely.shop.client, /Połącz ze sklepem/);
+  // Wskazówka dla SMTailor: przycisk do „Połącz ze sklepem” przy komunikacie.
+  assert.throws(() => lonely.shop.assertConnected(), (error: any) => error.code === 'SHOP_NOT_CONNECTED' && error.status === 503 && error.fix?.target === 'shop');
   assert.deepEqual(lonely.capabilities().shop, { connected: false, events: false });
   const app = express();
   app.use('/api/shop', lonely.shop.storefrontRouter());
