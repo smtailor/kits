@@ -66,7 +66,7 @@ export function initialForm(fields: Field[], values: Record<string, unknown> = {
   return Object.fromEntries(fields.map((f) => [f.key, toForm(f, values[f.key])]));
 }
 
-/** Wartości startowe pól z `default` (formularz akcji). */
+/** Wartości startowe pól z `default` (formularz akcji i nowego rekordu). */
 export function fieldDefaults(fields: Field[]): Record<string, unknown> {
   return Object.fromEntries(fields.filter((f) => f.default !== undefined).map((f) => [f.key, f.default]));
 }

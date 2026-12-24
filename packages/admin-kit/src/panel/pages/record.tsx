@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ApiError } from '../api';
 import { ActionDialog, ConfirmDialog, RESTORE_ACTION, type ActionTarget } from '../components/actions';
-import { FieldInput, FieldValue, changedValues, formPayload, groupBySection, initialForm, type FormState } from '../components/fields';
+import { FieldInput, FieldValue, changedValues, fieldDefaults, formPayload, groupBySection, initialForm, type FormState } from '../components/fields';
 import { ActiveJobs } from '../components/jobs';
 import { Badge, Button, ErrorBox, Icon, Spinner } from '../components/ui';
 import { RecordView } from '../components/views';
@@ -65,7 +65,10 @@ export function CreatePage({ resource }: { resource: ResourceMeta }) {
   const { params } = useLocation();
   const fields = resource.fields.filter((f) => !f.readOnly);
   // Wartości startowe z adresu (`?pole=id`) — tylko pola wyboru rekordu, np. z zakładki „Oferty” części.
-  const [form, setForm] = useState<FormState>(() => initialForm(fields, Object.fromEntries(fields.filter((f) => f.type === 'ref' && params.get(f.key)).map((f) => [f.key, params.get(f.key)]))));
+  // Start: wartości startowe pól (z `defaults` zasobu), a pola-odnośniki także z adresu.
+  const [form, setForm] = useState<FormState>(() =>
+    initialForm(fields, { ...fieldDefaults(fields), ...Object.fromEntries(fields.filter((f) => f.type === 'ref' && params.get(f.key)).map((f) => [f.key, params.get(f.key)])) }),
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

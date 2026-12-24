@@ -63,6 +63,7 @@ before(async () => {
   kit.defineResource('vehicles', {
     model: Vehicle,
     softDelete: 'deletedAt',
+    defaults: (ctx) => ({ model: ctx.actor.level === 'owner' ? 'Model właściciela' : 'Nieznany' }),
     title: (v) => `${v.marka} ${v.model}`,
     fields: {
       marka: { type: 'text', required: true },
@@ -137,9 +138,13 @@ test('capabilities i manifest', async () => {
   const vehicles = view.body.resources.find((r: any) => r.name === 'vehicles');
   assert.equal(vehicles.trash, true);
   assert.deepEqual(vehicles.fields.find((f: any) => f.key === 'rocznik').pattern, { source: '^\\d{4}$', flags: '' });
+  // Wartości startowe nowego rekordu idą do panelu przy polach (formularz „Dodaj” je pokazuje).
+  assert.equal(vehicles.fields.find((f: any) => f.key === 'model').default, 'Nieznany');
+  assert.equal(vehicles.fields.find((f: any) => f.key === 'marka').default, undefined);
 
   const owner = await api.request('GET', '/smtailor/admin/_manifest', undefined, asOwner);
   assert.ok(owner.body.resources.find((r: any) => r.name === 'users').actions.some((a: any) => a.name === 'invite'));
+  assert.equal(owner.body.resources.find((r: any) => r.name === 'vehicles').fields.find((f: any) => f.key === 'model').default, 'Model właściciela');
 });
 
 test('lista: sortowanie, stronicowanie, wyszukiwanie, filtry, odnośniki', async () => {

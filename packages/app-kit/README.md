@@ -186,7 +186,7 @@ kit.defineResource('nazwa', {
   },
   scope: { typ: 'firma' },       // warunek zawsze dokładany (też funkcja ctx => warunek)
   access: { read: 'view', create: 'edit', update: 'edit', delete: 'edit' }, // poziom, true/false albo (ctx, rekord) => bool
-  defaults: { … },               // wartości startowe nowego rekordu (też funkcja ctx => …)
+  defaults: { … },               // wartości startowe nowego rekordu (też funkcja ctx => …); panel pokazuje je w formularzu „Dodaj”
   hooks: { beforeSave, afterSave, beforeDelete, afterDelete },
   actions: { … },
   views: { … },                  // zakładki na stronie rekordu (niżej)

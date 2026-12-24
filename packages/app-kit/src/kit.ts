@@ -91,6 +91,24 @@ export function smtailor(options: KitOptions = {}): Kit {
   return new Kit(options);
 }
 
+/** Wartości startowe nowego rekordu (`defaults` zasobu) — panel pokazuje je w formularzu „Dodaj”. */
+function startValues(resource: NormalizedResource, ctx: Ctx): Record<string, unknown> {
+  const { defaults } = resource.def;
+  if (typeof defaults !== 'function') return defaults || {};
+  try {
+    return defaults(ctx) || {};
+  } catch {
+    return {};
+  }
+}
+
+/** Opis pola z wartością startową; własne `default` pola ma pierwszeństwo, pola tylko do odczytu jej nie mają. */
+function withStartValue(field: Record<string, unknown>, def: { key: string; readOnly?: boolean }, values: Record<string, unknown>) {
+  const value = values[def.key];
+  if (field.default !== undefined || def.readOnly || value === undefined || value === null) return field;
+  return { ...field, default: value };
+}
+
 export class Kit {
   readonly express: any;
   readonly mongoose: Mongoose;
@@ -319,7 +337,7 @@ export class Kit {
         name: r.name,
         label: r.label,
         ...(r.def.description ? { description: r.def.description } : {}),
-        fields: [...r.fields.values()].map(publicField),
+        fields: [...r.fields.values()].map((field) => withStartValue(publicField(field), field, startValues(r, ctx))),
         columns: r.columns,
         search: r.search.length > 0,
         filters: r.filters.map((f) => ({
