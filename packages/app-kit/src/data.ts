@@ -585,6 +585,9 @@ export class ResourceService {
           await this.executeOnRecord(resource, action, id, input, runCtx);
           done++;
         } catch (error) {
+          // Błąd ze wskazówką „gdzie to naprawić” przy pierwszym rekordzie dotyczy całej akcji (np. brak klucza):
+          // przerywa ją, a panel pokaże komunikat z przyciskiem zamiast listy takich samych błędów.
+          if (index === 0 && error instanceof KitError && error.fix) throw error;
           failed.push({ id, message: error instanceof KitError ? error.message : 'Błąd serwera.' });
           if (!(error instanceof KitError)) console.error('[smtailor] akcja nie powiodła się:', error);
         }

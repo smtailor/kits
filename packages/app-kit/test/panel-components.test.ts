@@ -102,6 +102,7 @@ before(async () => {
       // Błąd ze wskazówką „gdzie to naprawić” (w tle i od razu).
       noKey: { label: 'Bez klucza', background: true, run: async () => { throw kit.userError('Brak klucza eBay.', { fix: { target: 'env', label: 'Dodaj klucz' } }); } },
       noKeyNow: { label: 'Bez klucza (od razu)', run: async () => { throw kit.userError('Brak klucza eBay.', { fix: { link: { resource: 'parts', filter: { title: 'A' } } } }); } },
+      noKeyBulk: { label: 'Bez klucza (zbiorcza)', bulk: true, run: async () => { throw kit.userError('Brak klucza eBay.', { fix: { target: 'env' } }); } },
       // Postęp liczony od zera (przed krokiem): po udanym końcu i tak „4 z 4”.
       countFromZero: {
         label: 'Od zera',
@@ -293,6 +294,10 @@ test('akcje w tle: od razu numer zadania, postęp, wynik, przerwanie, błąd bez
   const now = await api.request('POST', `/smtailor/admin/parts/${a._id}/actions/noKeyNow`, {}, asEdit);
   assert.equal(now.status, 400);
   assert.deepEqual(now.body.error, { code: 'USER_ERROR', message: 'Brak klucza eBay.', fix: { link: { resource: 'parts', filter: { title: 'A' } } } });
+  // Akcja zbiorcza: wskazówka przy pierwszym rekordzie przerywa całą akcję.
+  const bulkNoKey = await api.request('POST', '/smtailor/admin/parts/_actions/noKeyBulk', { ids: [String(a._id), String(b._id)] }, asEdit);
+  assert.equal(bulkNoKey.status, 400);
+  assert.deepEqual(bulkNoKey.body.error.fix, { target: 'env' });
   // Komunikaty przy polach działają jak wcześniej (same teksty = pola).
   assert.deepEqual(kit.userError('Popraw.', { email: 'Zły e-mail' }).toJSON(), { code: 'USER_ERROR', message: 'Popraw.', fields: { email: 'Zły e-mail' } });
 

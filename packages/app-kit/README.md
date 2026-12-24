@@ -204,7 +204,7 @@ throw kit.userError('Włącz wysyłkę.', { fix: { link: { resource: 'ustawienia
 kit.shop.assertConnected();                                                           // brak klucza sklepu → „Połącz ze sklepem”
 ```
 
-`target: 'shop'` prowadzi administratora SMTailor do „Połącz ze sklepem”. `label` zmienia napis na przycisku. Komunikaty przy polach podaje się wtedy jako `{ fields, fix }`.
+`target: 'shop'` prowadzi administratora SMTailor do „Połącz ze sklepem”. `label` zmienia napis na przycisku. Komunikaty przy polach podaje się wtedy jako `{ fields, fix }`. W akcji zbiorczej taki błąd przy pierwszym rekordzie przerywa całą akcję, bo dotyczy wszystkich rekordów.
 
 **Akcje.** Opcje to `label`, `run(rekord, input, ctx)`, `input` (pola mini-formularza), `confirm`, `bulk` (wiele rekordów naraz), `global` (bez rekordu), `danger`, `inTrash`, `level` i `visible(rekord, ctx)`. `run` zwraca tekst albo `{ message, secret: { label, value } }`. `secret` panel pokaże raz, z przyciskiem „Kopiuj” (np. hasło tymczasowe), i nie trafia ono do dziennika. Zmiany rekordu wykonane w akcji trafiają do dziennika automatycznie, a `ctx.log('…')` dopisuje komentarz.
 
