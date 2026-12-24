@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import express from 'express';
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { ShopApiError, ShopClient, priceFromCost, pricingRules, pricingSettings, smtailor, type Kit, type ShopEvent } from '../src';
+import { ShopApiError, ShopClient, priceFromCost, pricingRules, pricingSettings, smtailor, type Kit, type ShopEvent, type ShopProduct, type ShopProductInput } from '../src';
 import { clearDb, serve, startDb, stopDb, type TestClient } from './helpers';
 
 // Udawany SMTailor: klucze publiczne przepustek i API sklepu (/api/shop-api/v1) z zapisem zapytań.
@@ -115,6 +115,26 @@ test('cena z kosztu: marża ogólna i kategorii, minimalny zysk, zaokrąglenia',
   assert.throws(() => priceFromCost(-1, { margin: 1 }));
   const rules = pricingRules({ margin: 12, minProfit: 25, rounding: 'zl', margin_gpu: 7, margin_cpu: null });
   assert.deepEqual(rules, { margin: 12, basis: 'cost', minProfit: 2500, rounding: 'zl', categories: { gpu: 7 } });
+});
+
+test('zestaw: skład i sposób wyceny idą do importu bez zmian, odczyt ma skład z cenami części', async () => {
+  const client = new ShopClient({ apiUrl: platform.url, key: SHOP_KEY });
+  const products: ShopProductInput[] = [
+    { externalId: 'cpu-1', name: 'Procesor', price: 92000, stock: 5 },
+    { externalId: 'gpu-1', name: 'Karta', price: 150000, variants: [{ externalId: 'gpu-1-8', options: { Pamięć: '8 GB' }, stock: 2 }] },
+    { externalId: 'pc-1', name: 'Komputer do gier', price: 20000, marketing: true, set: { pricing: 'live', components: [{ externalId: 'cpu-1' }, { externalId: 'gpu-1', variantExternalId: 'gpu-1-8', quantity: 1 }] } },
+  ];
+  await client.importProducts(products, { wait: false });
+  const call = calls.at(-1)!;
+  assert.equal(`${call.method} ${call.path}`, 'POST /products');
+  assert.deepEqual(call.body.products[2].set, { pricing: 'live', components: [{ externalId: 'cpu-1' }, { externalId: 'gpu-1', variantExternalId: 'gpu-1-8', quantity: 1 }] });
+  // Odczyt: `price` to dopłata, `currentPrice` — cena w sklepie z częściami, `stock` — ile zestawów da się złożyć.
+  const read: ShopProduct = {
+    id: 9, externalId: 'pc-1', name: 'Komputer do gier', price: 20000, currentPrice: 262000, stock: 2, description: '', images: [], categories: [], hasVariants: false, variants: [], params: {}, managedBy: null, priceSyncedAt: null,
+    set: { pricing: 'live', partsPrice: 242000, makeable: 2, components: [{ productId: 1, externalId: 'cpu-1', variantId: 11, variantExternalId: null, name: 'Procesor', quantity: 1, price: 92000, stock: 5 }] },
+    inSets: [],
+  };
+  assert.equal(read.currentPrice, read.price + read.set!.partsPrice);
 });
 
 test('klient: klucz w nagłówku, filtr parametrów w adresie, 404 → null, błąd z kodem', async () => {

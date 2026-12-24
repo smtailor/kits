@@ -38,10 +38,36 @@ export interface ShopVariantInput {
   ean?: string;
 }
 
+/** Część zestawu: produkt sklepu po numerze z aplikacji (albo numerze w sklepie) i — gdy ma warianty — jego wariant. */
+export interface ShopSetComponentInput {
+  externalId?: string;
+  /** Albo numer produktu w sklepie (część spoza importu). */
+  id?: number;
+  /** Wariant części: numer z aplikacji albo numer w sklepie. Zbędne, gdy część nie ma wariantów. */
+  variantExternalId?: string;
+  variantId?: number;
+  /** Ile sztuk tej części wchodzi do jednego zestawu (domyślnie 1, najwyżej 99). */
+  quantity?: number;
+}
+
+/**
+ * Zestaw — produkt złożony z innych produktów sklepu (np. gotowy komputer z części).
+ * `live`: cena w sklepie to suma aktualnych cen części, a `price` produktu to dopłata (może być 0);
+ * `fixed`: `price` produktu to cena zestawu, niezależna od cen części.
+ * Zestaw nie ma wariantów ani własnego stanu: sprzedaje się, dopóki wystarcza części, a sprzedaż
+ * zdejmuje ich stan. Części muszą już być w sklepie — w jednym imporcie wysyłaj je przed zestawem.
+ */
+export interface ShopSetInput {
+  /** Bez wartości: nowy zestaw liczy cenę z części (`live`), istniejący zachowuje swoje ustawienie. */
+  pricing?: 'live' | 'fixed';
+  components: ShopSetComponentInput[];
+}
+
 export interface ShopProductInput {
   /** Numer produktu w systemie aplikacji — po nim import rozpoznaje produkt przy kolejnych wysyłkach. */
   externalId: string;
   name?: string;
+  /** Cena. Przy zestawie: dopłata do sumy części (`live`) albo cena zestawu (`fixed`). */
   price?: Grosze;
   /** Stan produktu bez wariantów; `null` — bez limitu. */
   stock?: number | null;
@@ -67,6 +93,8 @@ export interface ShopProductInput {
    * dopóki aplikacja nie wyśle innej wartości.
    */
   marketing?: boolean | null;
+  /** Skład zestawu — produkt staje się zestawem (bez `variants` i `stock`). Zwykłego produktu nie da się zamienić w zestaw. */
+  set?: ShopSetInput;
 }
 
 export interface ShopPriceItem {
@@ -114,11 +142,35 @@ export interface ShopVariant {
   sku?: string;
   ean?: string;
 }
+/** Część zestawu w odczycie: który produkt i wariant, ile sztuk, jego cena i stan teraz. */
+export interface ShopSetComponent {
+  productId: number;
+  externalId: string | null;
+  variantId: number;
+  variantExternalId: string | null;
+  name: string;
+  quantity: number;
+  price: Grosze;
+  stock: number | null;
+}
+export interface ShopSet {
+  pricing: 'live' | 'fixed';
+  /** Suma cen części doliczanych do ceny (0 przy stałej cenie). */
+  partsPrice: Grosze;
+  /** Ile zestawów da się teraz złożyć z części; `null` — bez limitu. */
+  makeable: number | null;
+  components: ShopSetComponent[];
+}
+
 export interface ShopProduct {
   id: number;
   externalId: string | null;
   name: string;
+  /** Cena ustawiona przy produkcie. Przy zestawie: dopłata (`live`) albo cena zestawu (`fixed`). */
   price: Grosze;
+  /** Cena w sklepie teraz: z promocją, a przy zestawie — z częściami. */
+  currentPrice?: Grosze | null;
+  /** Stan; przy zestawie — ile zestawów da się złożyć. */
   stock: number | null;
   description: string;
   images: string[];
@@ -130,6 +182,10 @@ export interface ShopProduct {
   priceSyncedAt: string | null;
   /** Domyślne „w materiałach marketingowych” podane przez aplikację (null — bez zdania). */
   marketing?: boolean | null;
+  /** Skład zestawu; `null` — zwykły produkt. */
+  set?: ShopSet | null;
+  /** Zestawy, w których ten produkt jest częścią (takiego produktu nie da się usunąć). */
+  inSets?: { id: number; externalId: string | null; name: string }[];
   sku?: string;
   ean?: string;
 }

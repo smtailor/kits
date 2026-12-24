@@ -41,6 +41,11 @@ export interface CatalogProduct {
   stock: number | null;
   categories?: number[];
   params: Record<string, ParamValue>;
+  /**
+   * Zestaw — z czego się składa. `price` i `stock` zestawu to cena z częściami i liczba zestawów
+   * do złożenia; `slug` części to adres jej karty ('' — część nie ma własnej strony).
+   */
+  set?: { pricing: 'live' | 'fixed'; components: { variantId: number; productId: number; slug: string; name: string; quantity: number; image: string }[] };
 }
 
 export interface ShopCatalog {
