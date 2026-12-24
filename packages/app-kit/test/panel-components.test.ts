@@ -60,7 +60,18 @@ before(async () => {
           ],
         }),
       },
-      prices: { type: 'table', label: 'Ceny podwariantów', data: (part: any) => ({ columns: [{ key: 'key', label: 'Wariant' }, { key: 'at', label: 'Kiedy', format: 'datetime' }], rows: part.variants.map((v: any) => ({ key: v.key, at: new Date('2026-12-03T00:00:00Z') })) }) },
+      prices: {
+        type: 'table',
+        label: 'Ceny podwariantów',
+        data: (part: any) => ({
+          columns: [{ key: 'key', label: 'Wariant' }, { key: 'at', label: 'Kiedy', format: 'datetime' }],
+          rows: [
+            ...part.variants.map((v: any) => ({ key: v.key, at: new Date('2026-12-03T00:00:00Z'), $link: { resource: 'offers', filter: { part: part._id, nie: 'x', title: v.key } } })),
+            { key: 'rekord', at: null, $link: { resource: 'offers', id: part._id } },
+            { key: 'brak', at: null, $link: { resource: 'nie-ma' } },
+          ],
+        }),
+      },
     },
     actions: {
       search: {
@@ -103,6 +114,7 @@ before(async () => {
   kit.defineResource('offers', {
     model: Offer,
     fields: { title: { type: 'text' }, price: { type: 'number' }, part: { type: 'ref', resource: 'parts' } },
+    filters: { part: true, title: true },
   });
   const app = express();
   app.use('/smtailor', kit.router());
@@ -227,7 +239,12 @@ test('zakładki: powiązane przez parent[pole], wykres posortowany i oczyszczony
     ],
   });
   const table = await api.request('GET', `/smtailor/admin/parts/${part._id}/views/prices`, undefined, asView);
-  assert.deepEqual(table.body.rows, [{ key: '8', at: '2026-12-03T00:00:00.000Z' }]);
+  // Wiersz z linkiem: tylko znane filtry zasobu, identyfikatory jako tekst; link do nieznanego zasobu znika.
+  assert.deepEqual(table.body.rows, [
+    { key: '8', at: '2026-12-03T00:00:00.000Z', $link: { resource: 'offers', filter: { part: String(part._id), title: '8' } } },
+    { key: 'rekord', at: null, $link: { resource: 'offers', id: String(part._id) } },
+    { key: 'brak', at: null },
+  ]);
   assert.equal((await api.request('GET', `/smtailor/admin/parts/${part._id}/views/nie`, undefined, asView)).status, 404);
   assert.equal((await api.request('GET', `/smtailor/admin/parts/${part._id}/views/offers`, undefined, asView)).status, 400);
 });

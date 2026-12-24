@@ -86,3 +86,13 @@ export function relativeTime(iso: string): string {
   if (hours < 24) return `${hours} godz. temu`;
   return formatDateTime(iso);
 }
+
+/** Adres w panelu dla linku z opisu (liczba na kokpicie, wiersz tabeli). */
+export function linkPath(link: { resource: string; filter?: Record<string, string>; id?: string }): string {
+  const base = `/r/${encodeURIComponent(link.resource)}`;
+  if (link.id) return `${base}/${encodeURIComponent(link.id)}`;
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(link.filter ?? {})) params.set(`filter[${key}]`, value);
+  const query = params.toString();
+  return `${base}${query ? `?${query}` : ''}`;
+}

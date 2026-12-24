@@ -2,7 +2,7 @@ export { smtailor, Kit, CONTRACT, ACCOUNTS_RESOURCE, type KitOptions } from './k
 export { userError, KitError, DefinitionError } from './errors';
 export { SmtailorPasses, type SmtailorOptions, type SmtailorPass } from './smtailor';
 export type { FieldDef, FieldType, SelectOptions } from './fields';
-export type { ResourceDef, ActionDef, ActionResult, ResourceHooks, NamedFilterDef, Where, ViewDef, ChartData, TableData } from './resource';
+export type { ResourceDef, ActionDef, ActionResult, ResourceHooks, NamedFilterDef, Where, ViewDef, ChartData, TableData, PanelLink } from './resource';
 export type { PublicJob, JobStatus } from './jobs';
 export type { SettingsDef, SettingsChangeHandler } from './settings';
 export {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useLoad, usePanel, useResource } from '../context';
-import { displayText, formatDate, formatDateTime, formatMeasure, plural } from '../format';
+import { displayText, formatDate, formatDateTime, formatMeasure, linkPath, plural } from '../format';
 import { Link, navigate } from '../router';
 import type { ActionMeta, ChartData, Field, ResourceMeta, TableData, ViewMeta } from '../types';
 import { ActionDialog, type ActionTarget } from './actions';
@@ -230,15 +230,19 @@ export function DataTable({ data }: { data: TableData }) {
           </tr>
         </thead>
         <tbody>
-          {data.rows.map((row, i) => (
-            <tr key={i} className="static">
-              {data.columns.map((column) => (
-                <td key={column.key} className={numeric(column) ? 'num' : ''}>
-                  {cellText(row[column.key], column)}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {data.rows.map((row, i) => {
+            // Wiersz z linkiem prowadzi do listy z filtrami albo do rekordu (np. oferty podwariantu).
+            const to = row.$link ? linkPath(row.$link) : null;
+            return (
+              <tr key={i} className={to ? '' : 'static'} onClick={to ? () => navigate(to) : undefined}>
+                {data.columns.map((column, index) => (
+                  <td key={column.key} className={numeric(column) ? 'num' : ''}>
+                    {to && index === 0 ? <Link to={to} onClick={(event) => event.stopPropagation()}>{cellText(row[column.key], column)}</Link> : cellText(row[column.key], column)}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

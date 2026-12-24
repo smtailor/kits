@@ -48,10 +48,19 @@ export interface ChartData {
   points: { at: string | Date; values: Record<string, number | null | undefined> }[];
 }
 
-/** Dane tabeli: kolumny i wiersze. */
+/**
+ * Link do panelu: lista zasobu z filtrami (nazwy filtrów zasobu, np. `{ currentPartId: id }`)
+ * albo jeden rekord (`id`).
+ */
+export type PanelLink = { resource: string; filter?: Record<string, string> } | { resource: string; id: string };
+
+/**
+ * Dane tabeli: kolumny i wiersze. Wiersz z `$link` jest klikalny, np.
+ * `{ label: 'Ryzen 5 5600', $link: { resource: 'oferty', filter: { currentPartId: id, variantKey: '5600' } } }`.
+ */
 export interface TableData {
   columns: { key: string; label: string; format?: 'number' | 'currency' | 'percent' | 'text' | 'date' | 'datetime'; unit?: string }[];
-  rows: Record<string, unknown>[];
+  rows: (Record<string, unknown> & { $link?: PanelLink | null })[];
 }
 
 /** Zakładka na stronie rekordu. */

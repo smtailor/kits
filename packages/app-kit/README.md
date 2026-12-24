@@ -247,6 +247,8 @@ views: {
 },
 ```
 
+Wiersz tabeli z `$link` jest klikalny: `{ resource, filter }` otwiera listę zasobu z filtrami (nazwy z `filters` tamtego zasobu), a `{ resource, id }` otwiera rekord. Na przykład wiersz podwariantu prowadzi do jego ofert: `$link: { resource: 'oferty', filter: { currentPartId: part._id, variantKey: v.key } }`. Link do zasobu, którego ta osoba nie widzi, znika, a nieznane filtry są pomijane.
+
 Zakładka `related` widać tylko z prawem odczytu tamtego zasobu. Globalna akcja tamtego zasobu dostaje pole `ref` do tego rekordu wypełnione z góry, a „Dodaj” otwiera formularz z wypełnionym `field`.
 
 ## Ustawienia i liczby

@@ -526,8 +526,27 @@ export class ResourceService {
     return {
       type: 'table',
       columns: (data?.columns || []).map((column) => ({ ...column, key: String(column.key), label: String(column.label ?? column.key) })),
-      rows: (data?.rows || []).map((row) => serializeValue(undefined, row)),
+      rows: (data?.rows || []).map(({ $link, ...row }) => {
+        const link = this.panelLink($link, ctx);
+        return { ...(serializeValue(undefined, row) as Record<string, unknown>), ...(link ? { $link: link } : {}) };
+      }),
     };
+  }
+
+  /** Link wiersza tabeli: tylko do zasobu, który ta osoba widzi; wartości filtrów jako tekst. */
+  private panelLink(link: unknown, ctx: Ctx): { resource: string; filter?: Record<string, string>; id?: string } | null {
+    if (!isPlainObject(link) || typeof link.resource !== 'string') return null;
+    const target = this.resources.get(link.resource);
+    if (!target || !this.can(target, 'read', ctx)) return null;
+    if (link.id !== undefined && link.id !== null) return { resource: target.name, id: idString(link.id) };
+    const filter: Record<string, string> = {};
+    if (isPlainObject(link.filter)) {
+      for (const [key, value] of Object.entries(link.filter)) {
+        if (value === undefined || value === null || !target.filters.some((f) => f.name === key)) continue;
+        filter[key] = value instanceof Date ? value.toISOString() : idString(value);
+      }
+    }
+    return { resource: target.name, ...(Object.keys(filter).length ? { filter } : {}) };
   }
 
   /** Akcja na zaznaczonych rekordach (`bulk`) albo bez rekordu (`global`). */

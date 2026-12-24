@@ -72,10 +72,13 @@ export interface ChartData {
   points: { at: string; values: Record<string, number | null> }[];
 }
 
+/** Link do listy zasobu z filtrami albo do jednego rekordu. */
+export type PanelLink = { resource: string; filter?: Record<string, string>; id?: string };
+
 export interface TableData {
   type: 'table';
   columns: { key: string; label: string; format?: 'number' | 'currency' | 'percent' | 'text' | 'date' | 'datetime'; unit?: string }[];
-  rows: Record<string, unknown>[];
+  rows: (Record<string, unknown> & { $link?: PanelLink })[];
 }
 
 export type JobStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';

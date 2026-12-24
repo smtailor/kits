@@ -1,16 +1,12 @@
 import { useLoad, usePanel } from '../context';
-import { formatNumber, levelAtLeast } from '../format';
+import { formatNumber, levelAtLeast, linkPath } from '../format';
 import { Link } from '../router';
 import type { Metric } from '../types';
 import { AuditList } from './audit';
 import { ErrorBox, Spinner } from '../components/ui';
 
 function metricLink(metric: Metric): string | null {
-  if (!metric.link) return null;
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(metric.link.filter ?? {})) params.set(`filter[${key}]`, value);
-  const query = params.toString();
-  return `/r/${metric.link.resource}${query ? `?${query}` : ''}`;
+  return metric.link ? linkPath(metric.link) : null;
 }
 
 function metricValue(metric: Metric): string {
