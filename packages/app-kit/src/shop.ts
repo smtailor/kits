@@ -60,6 +60,13 @@ export interface ShopProductInput {
   weight?: number | null;
   /** Wymiary w milimetrach [dł., szer., wys.]. */
   dimensions?: [number, number, number] | null;
+  /**
+   * Czy produkt trafia do materiałów marketingowych biznesu (posty, rolki, harmonogram w SMTailor).
+   * `false` — domyślnie poza nimi (np. części, materiały eksploatacyjne); `null` — decyduje właściciel.
+   * To ustawienie domyślne: właściciel może je zmienić przy produkcie w Ofercie, a jego wybór zostaje,
+   * dopóki aplikacja nie wyśle innej wartości.
+   */
+  marketing?: boolean | null;
 }
 
 export interface ShopPriceItem {
@@ -121,6 +128,8 @@ export interface ShopProduct {
   params: ProductParams;
   managedBy: { name: string; app: boolean } | null;
   priceSyncedAt: string | null;
+  /** Domyślne „w materiałach marketingowych” podane przez aplikację (null — bez zdania). */
+  marketing?: boolean | null;
   sku?: string;
   ean?: string;
 }

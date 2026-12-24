@@ -348,6 +348,7 @@ await kit.shop.pushPrices();
   - `params` to parametry do filtrowania, np. `{ 'pc.socket': 'AM5', 'pc.tdp': 105, 'pc.ddr': ['DDR5'] }`.
   - Wariant ma `options` i własny `externalId`.
   - Ponowny import tego samego numeru zachowuje warianty, więc koszyki i zamówienia działają dalej.
+  - `marketing: false` — produkt domyślnie nie trafia do postów, rolek ani harmonogramu biznesu (np. części, których nie warto reklamować pojedynczo). Właściciel może to zmienić w SMTailor (Oferta → produkt → „Pokazuj w postach i rolkach”), a jego wybór zostaje, dopóki aplikacja nie wyśle innej wartości.
 - **Ceny.**
   - `priceFromCost(cost, rules, category)` liczy cenę z kosztu.
   - `pricingRules(values)` zamienia ustawienia na zasady.
