@@ -341,6 +341,7 @@ kit.shop.pricing({
 });
 
 // Pośrednik sprzedaży dla strony: klucz zostaje na serwerze, IP kupującego idzie do sklepu.
+// `{ unlisted: true }` — katalog także z produktami ukrytymi na stronach sklepu (pole `listed: false`), np. dla konfiguratora.
 app.use('/api/shop', kit.shop.storefrontRouter());
 
 // Powiadomienia o zamówieniach (podpisane przez SMTailor, każde obsłużone raz).
@@ -366,6 +367,7 @@ await kit.shop.pushPrices();
   - Ponowny import tego samego numeru zachowuje warianty, więc koszyki i zamówienia działają dalej.
   - **Zestaw** to produkt z polem `set`: `{ pricing: 'live' | 'fixed', components: [{ externalId, variantExternalId?, quantity? }] }` — np. gotowy komputer z części. Przy `live` cena w sklepie to suma aktualnych cen części, a `price` to dopłata (może być 0), więc zmiana ceny części od razu zmienia cenę zestawu. Przy `fixed` `price` to cena zestawu. Zestaw nie ma wariantów ani własnego stanu: sprzedaż zdejmuje stan części, a `stock` w odczycie mówi, ile zestawów da się złożyć. Części wysyła się przed zestawem (w jednym imporcie — wcześniej na liście). W odczycie `price` to to, co ustawiono, `currentPrice` — cena w sklepie, a `set.components` niesie części z cenami i stanami; część ma `inSets` i nie da się jej usunąć, dopóki zestaw istnieje.
   - `marketing: false` — produkt domyślnie nie trafia do postów, rolek ani harmonogramu biznesu (np. części, których nie warto reklamować pojedynczo). Właściciel może to zmienić w SMTailor (Oferta → produkt → „Pokazuj w postach i rolkach”), a jego wybór zostaje, dopóki aplikacja nie wyśle innej wartości.
+  - `listed: false` — produkt domyślnie nie jest widoczny na stronach sklepu (listy, wyszukiwarka, karta produktu), np. część sprzedawana tylko w zestawie albo w konfiguratorze. Dalej może być częścią zestawu i da się go zamówić przez API. Właściciel może to zmienić w SMTailor (Sklep → produkt → „Widoczność”), a jego wybór zostaje, dopóki aplikacja nie wyśle innej wartości. Odczyt produktu zwraca `listed` (stan teraz) i `listedDefault` (ostatnia wartość z aplikacji).
 - **Ceny.**
   - `priceFromCost(cost, rules, category)` liczy cenę z kosztu.
   - `pricingRules(values)` zamienia ustawienia na zasady.

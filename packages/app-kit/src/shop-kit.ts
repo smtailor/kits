@@ -116,7 +116,7 @@ export class KitShop {
 
   /** Router sprzedaży dla strony aplikacji, np. `app.use('/api/shop', kit.shop.storefrontRouter())`. */
   storefrontRouter(options: Partial<StorefrontRouterOptions> = {}): Router {
-    return storefrontRouter(() => this.client, { express: options.express ?? this.express(), logger: options.logger ?? this.logger, ...(options.clientIp ? { clientIp: options.clientIp } : {}) });
+    return storefrontRouter(() => this.client, { express: options.express ?? this.express(), logger: options.logger ?? this.logger, ...(options.clientIp ? { clientIp: options.clientIp } : {}), ...(options.unlisted ? { unlisted: true } : {}) });
   }
 
   // ─── Powiadomienia ─────────────────────────────────────────────────────────

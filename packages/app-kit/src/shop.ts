@@ -93,6 +93,13 @@ export interface ShopProductInput {
    * dopóki aplikacja nie wyśle innej wartości.
    */
   marketing?: boolean | null;
+  /**
+   * Czy produkt widać na stronach sklepu (listy, wyszukiwarka, karta produktu). `false` — domyślnie ukryty,
+   * np. część sprzedawana tylko w zestawie albo w konfiguratorze; `null` — decyduje właściciel.
+   * Ukryty produkt dalej może być częścią zestawu i da się go zamówić przez API.
+   * To ustawienie domyślne, jak `marketing`: przełącznik właściciela w Sklepie wygrywa, dopóki aplikacja nie wyśle innej wartości.
+   */
+  listed?: boolean | null;
   /** Skład zestawu — produkt staje się zestawem (bez `variants` i `stock`). Zwykłego produktu nie da się zamienić w zestaw. */
   set?: ShopSetInput;
 }
@@ -182,6 +189,10 @@ export interface ShopProduct {
   priceSyncedAt: string | null;
   /** Domyślne „w materiałach marketingowych” podane przez aplikację (null — bez zdania). */
   marketing?: boolean | null;
+  /** Czy produkt widać teraz na stronach sklepu. */
+  listed?: boolean;
+  /** Domyślne „widoczny na stronie sklepu” podane przez aplikację (null — bez zdania). */
+  listedDefault?: boolean | null;
   /** Skład zestawu; `null` — zwykły produkt. */
   set?: ShopSet | null;
   /** Zestawy, w których ten produkt jest częścią (takiego produktu nie da się usunąć). */
@@ -388,6 +399,11 @@ export interface BuyerOptions {
   clientIp?: string;
 }
 
+/** Katalog: `unlisted` — także produkty ukryte na stronach sklepu (każdy produkt ma wtedy `listed`). */
+export interface CatalogOptions extends BuyerOptions {
+  unlisted?: boolean;
+}
+
 /** Sprzedaż przez aplikację: katalog, wycena koszyka, zamówienie, płatność i odstąpienie. */
 export class ShopStorefront {
   constructor(private readonly client: ShopClient) {}
@@ -396,9 +412,13 @@ export class ShopStorefront {
     return options.clientIp ? { 'x-shop-client-ip': String(options.clientIp).slice(0, 64) } : {};
   }
 
-  /** Katalog jak na stronach sklepu: produkty (z parametrami), dostawa, płatności, zasady. */
-  catalog(options: BuyerOptions = {}): Promise<{ catalog: any }> {
-    return this.client.request('GET', '/storefront/catalog', { headers: this.buyer(options) });
+  /**
+   * Katalog jak na stronach sklepu: produkty (z parametrami), dostawa, płatności, zasady.
+   * Produkty ukryte na stronach sklepu wracają tylko z `unlisted: true` — dla aplikacji, które składają z nich
+   * coś większego (konfigurator). Każdy produkt ma pole `listed`.
+   */
+  catalog(options: CatalogOptions = {}): Promise<{ catalog: any }> {
+    return this.client.request('GET', '/storefront/catalog', { ...(options.unlisted ? { query: { unlisted: 1 } } : {}), headers: this.buyer(options) });
   }
 
   /** Wycena koszyka po stronie sklepu (ceny, promocje, dostawa). */
@@ -446,6 +466,11 @@ export interface StorefrontRouterOptions {
   logger?: Logger;
   /** IP kupującego; domyślnie `req.ip` (ustaw `app.set('trust proxy', 1)` za Coolify/Traefikiem). */
   clientIp?: (req: Request) => string;
+  /**
+   * Katalog także z produktami ukrytymi na stronach sklepu (pole `listed: false`). Włącz, gdy strona sama
+   * decyduje, co pokazać — np. konfigurator korzysta z części, których nie sprzedaje się osobno.
+   */
+  unlisted?: boolean;
 }
 
 /**
@@ -489,7 +514,7 @@ export function storefrontRouter(client: () => ShopClient, options: StorefrontRo
   const buyer = (req: Request) => ({ clientIp: ipOf(req) });
   const body = (req: Request) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 
-  router.get('/catalog', (req: Request, res: Response) => send(res, () => client().storefront.catalog(buyer(req))));
+  router.get('/catalog', (req: Request, res: Response) => send(res, () => client().storefront.catalog({ ...buyer(req), unlisted: options.unlisted === true })));
   router.post('/quote', (req: Request, res: Response) => send(res, () => client().storefront.quote(body(req) as any, buyer(req))));
   router.post('/orders', (req: Request, res: Response) =>
     send(res, () => client().storefront.placeOrder(body(req), { ...buyer(req), idempotencyKey: String(req.get('idempotency-key') || '').slice(0, 100) || undefined }), 201),
