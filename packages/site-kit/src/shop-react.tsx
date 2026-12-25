@@ -1,6 +1,6 @@
 // Sklep SMTailor w React: katalog z pośrednika aplikacji i koszyk zapamiętany w przeglądarce.
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSiteData } from './data.js';
+import { useCallback, useMemo } from 'react';
+import { useSiteData, useStored } from './data.js';
 import { addToCart, cartSummary, createShopApi, readCart, setCartQuantity, writeCart, ShopError, type CartLine, type ShopApi, type ShopCatalog } from './shop.js';
 
 /**
@@ -16,13 +16,23 @@ export function useShopCatalog(api: ShopApi | string = '/api/shop') {
   return { catalog, error, loading: !catalog && !error, reload, api: client };
 }
 
-/** Koszyk zapisany w przeglądarce (`storageKey` — osobny koszyk, np. na konfigurator). */
+const NO_LINES: CartLine[] = [];
+
+/**
+ * Koszyk zapisany w przeglądarce (`storageKey` — osobny koszyk, np. na konfigurator). Przy stronie z serwera
+ * pierwszy rysunek ma pusty koszyk (jak HTML z serwera), zapisany koszyk wchodzi zaraz po nim; `loaded` mówi,
+ * czy koszyk z pamięci przeglądarki jest już wczytany.
+ */
 export function useCart(catalog: ShopCatalog | null, storageKey = 'smtailor-cart') {
-  const [lines, setLines] = useState<CartLine[]>(() => readCart(storageKey));
-  useEffect(() => writeCart(lines, storageKey), [lines, storageKey]);
+  const [lines, setLines, loaded] = useStored<CartLine[]>(
+    () => readCart(storageKey),
+    (value) => writeCart(value, storageKey),
+    NO_LINES,
+  );
   const summary = useMemo(() => cartSummary(lines, catalog), [lines, catalog]);
   return {
     lines,
+    loaded,
     ...summary,
     add: useCallback((variantId: number, quantity = 1) => setLines((current) => addToCart(current, variantId, quantity)), []),
     set: useCallback((variantId: number, quantity: number) => setLines((current) => setCartQuantity(current, variantId, quantity)), []),

@@ -473,3 +473,20 @@ test('sliceContent: wycinek dla jednej podstrony i języka', () => {
   assert.deepEqual(languageContent(content, 'en'), { pages: { home: { sections: [] } } });
   assert.deepEqual(languageContent(content, 'toString'), {});
 });
+
+test('stare adresy: sprawdzone przy definicji strony', () => {
+  const login = defineScreen({ type: 'login', label: 'Logowanie', fields: { title: field.text('Tytuł', { default: 'Zaloguj się' }) } });
+  const pages = [{ id: 'start', path: '/', title: 'Start', screen: 'login' }, { id: 'wpis', path: '/blog/:slug', title: 'Wpis', screen: 'login', previewPath: '/blog/demo' }, { id: 'kontakt', path: '/kontakt', title: 'Kontakt', screen: 'login' }];
+  const good = defineSite({ name: 'Strona', screens: [login], pages, redirects: { '/napisz/': '/kontakt', '/blog/stary-wpis': '/blog/nowy-wpis', '/sklep': 'https://sklep.example/' } });
+  assert.deepEqual(good.redirects, { '/napisz': '/kontakt', '/blog/stary-wpis': '/blog/nowy-wpis', '/sklep': 'https://sklep.example/' });
+  assert.deepEqual(defineSite({ name: 'Strona', screens: [login], pages }).redirects, {});
+  assert.throws(
+    () => defineSite({ name: 'Strona', screens: [login], pages, redirects: { '/kontakt': '/', 'napisz': '/kontakt', '/a?b=1': '/kontakt', '/stary': 'kontakt', '/petla': '/petla', '/zly': '//inna.example' } }),
+    (error: SiteDefinitionError) =>
+      error.problems.length === 6 &&
+      error.problems[0] === 'redirects["/kontakt"]: pod tym adresem jest podstrona — stary adres nie może być adresem strony' &&
+      error.problems[1]!.startsWith('redirects["napisz"]: stary adres zaczyna się od „/”') &&
+      error.problems[3] === 'redirects["/stary"]: nowy adres to „/…” albo pełny adres https://…' &&
+      error.problems[4] === 'redirects["/petla"]: stary i nowy adres są takie same',
+  );
+});

@@ -30,6 +30,7 @@ const site = defineSite({
   sections: [hero],
   screens: [productScreen, cartScreen],
   previewOrigins: ['https://smtailor.com', 'https://*.smtailor.com'],
+  redirects: { '/firma': '/o-nas', '/komputery/stary-gamer': '/komputery/gamer-1', '/blog': 'https://blog.example/wpisy' },
   pages: [
     { id: 'start', path: '/', title: 'Strona główna', sections: [{ type: 'hero' }] },
     { id: 'o-nas', path: '/o-nas', title: 'O nas', sections: [{ type: 'hero', data: { title: 'O nas', text: 'Od 2015 roku.' } }] },
@@ -203,6 +204,22 @@ test('podstrona bez wpisanego tytułu ma własny tytuł i opis; ukośnik na koń
   assert.match(html, /<link rel="canonical" href="https:\/\/sklep\.example\/o-nas">/);
   assert.match(html, /"@type":"BreadcrumbList"/);
   assert.match(html, /<h1>O nas<\/h1>/);
+});
+
+test('stary adres: przekierowanie na stałe pod nowy, z zachowaniem parametrów', async () => {
+  const moved = await main.get('/firma');
+  assert.equal(moved.status, 301);
+  assert.equal(moved.headers.get('location'), '/o-nas');
+  assert.equal((await main.get('/firma?utm=1')).headers.get('location'), '/o-nas?utm=1');
+  // Ukośnik na końcu: najpierw jeden adres, potem przekierowanie.
+  assert.equal((await main.get('/firma/')).headers.get('location'), '/firma');
+  // Stary adres jednego produktu wygrywa z adresem ze wzorca podstrony.
+  const product = await main.get('/komputery/stary-gamer');
+  assert.equal(product.status, 301);
+  assert.equal(product.headers.get('location'), '/komputery/gamer-1');
+  assert.equal((await main.get('/blog')).headers.get('location'), 'https://blog.example/wpisy');
+  // Starych adresów nie ma w mapie strony.
+  assert.doesNotMatch(await (await main.get('/sitemap.xml')).text(), /firma|stary-gamer|blog/);
 });
 
 test('nieznany adres: 404 z HTML i noindex; nieistniejący plik: 404 bez strony', async () => {

@@ -1,5 +1,5 @@
 // Dane ekranów w HTML z serwera i stan, który serwer strony zapisuje dla przeglądarki (0.10).
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { SiteContent } from './define.js';
 
 /**
@@ -10,6 +10,8 @@ export interface SiteDataStore {
   values: Record<string, unknown>;
   pending: Map<string, Promise<unknown>>;
   failed: Set<string>;
+  /** Dane, które serwer strony pobrał niedawno dla innej podstrony (0.11): `undefined` — trzeba pobrać. */
+  cached?: (key: string) => unknown;
 }
 
 export function createSiteDataStore(values: Record<string, unknown> = {}): SiteDataStore {
@@ -69,12 +71,19 @@ const hasOwn = (object: object, key: string) => Object.prototype.hasOwnProperty.
 export function useSiteData<T>(key: string | null | undefined, load: () => Promise<T>): SiteData<T> {
   const store = useContext(DataContext);
   const name = key || null;
-  const ready = name !== null && store !== null && hasOwn(store.values, name);
-  // Serwer: zgłaszamy, czego potrzeba — serwer strony poczeka i narysuje stronę jeszcze raz.
+  let ready = name !== null && store !== null && hasOwn(store.values, name);
+  // Serwer: zgłaszamy, czego potrzeba — serwer strony poczeka i narysuje stronę jeszcze raz. Dane pobrane przed
+  // chwilą dla innej podstrony (np. katalog sklepu) bierzemy z pamięci serwera, bez drugiego pobierania.
   if (typeof window === 'undefined' && name !== null && store && !ready && !store.pending.has(name) && !store.failed.has(name)) {
-    const promise = Promise.resolve().then(load);
-    promise.catch(() => undefined);
-    store.pending.set(name, promise);
+    const known = store.cached?.(name);
+    if (known !== undefined) {
+      store.values[name] = known;
+      ready = true;
+    } else {
+      const promise = Promise.resolve().then(load);
+      promise.catch(() => undefined);
+      store.pending.set(name, promise);
+    }
   }
   type State = { key: string | null; data: T | undefined; loading: boolean; error: unknown };
   const [state, setState] = useState<State>(() => ({ key: name, data: ready ? (store!.values[name!] as T) : undefined, loading: name !== null && !ready, error: null }));
@@ -111,4 +120,73 @@ export function useSiteData<T>(key: string | null | undefined, load: () => Promi
   // Zmiana klucza między rysowaniami: nie pokazujemy danych poprzedniego klucza.
   const current: State = state.key === name ? state : { key: name, data: ready ? (store!.values[name!] as T) : undefined, loading: name !== null && !ready, error: null };
   return { data: current.data, loading: current.loading, error: current.error, reload };
+}
+
+/**
+ * Magazyn danych ekranów dla części aplikacji, które stoją nad `SiteProvider` (0.11) — np. sklep z katalogiem
+ * i koszykiem nad całą stroną. `SiteProvider` pod spodem używa tego samego magazynu. `data` — magazyn z serwera
+ * strony (w `render` z `entry-server`); w przeglądarce niepotrzebny: dane przychodzą ze stanu zapisanego w HTML.
+ *
+ * ```jsx
+ * <DataProvider data={data}>
+ *   <ShopProvider>
+ *     <SiteProvider site={site} initialContent={content}>…</SiteProvider>
+ *   </ShopProvider>
+ * </DataProvider>
+ * ```
+ */
+export function DataProvider({ data, children }: { data?: SiteDataStore; children?: ReactNode }) {
+  const [store] = useState<SiteDataStore>(() => data || createSiteDataStore(serverState()?.data));
+  return <DataContext.Provider value={store}>{children}</DataContext.Provider>;
+}
+
+const subscribeNever = () => () => undefined;
+
+/**
+ * Czy strona już działa w przeglądarce (0.11): `false` na serwerze i przy pierwszym rysowaniu strony, która
+ * przyszła narysowana z serwera; `true` zaraz potem i zawsze przy zwykłym starcie w przeglądarce. Rzeczy, które
+ * istnieją tylko w przeglądarce (pamięć przeglądarki, rozmiar okna), rysuj dopiero, gdy jest `true` — inaczej HTML
+ * z serwera i pierwszy rysunek w przeglądarce różnią się i React rysuje stronę od nowa.
+ */
+export function useHydrated(): boolean {
+  return useSyncExternalStore(
+    subscribeNever,
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * Stan trzymany w pamięci przeglądarki (koszyk, ostatni wybór, szkic formularza), bezpieczny przy stronie
+ * z serwera (0.11): pierwszy rysunek ma wartość `empty` (jak na serwerze), wartość z pamięci wchodzi zaraz po nim.
+ * `read` czyta z pamięci, `write` zapisuje każdą zmianę; trzeci element mówi, czy wartość z pamięci jest już wczytana.
+ *
+ * ```js
+ * const [build, setBuild, loaded] = useStored(() => readBuild(), (value) => saveBuild(value), EMPTY_BUILD);
+ * ```
+ */
+export function useStored<T>(read: () => T, write: (value: T) => void, empty: T): [T, Dispatch<SetStateAction<T>>, boolean] {
+  const hydrated = useHydrated();
+  const [state, setState] = useState<{ value: T; loaded: boolean }>(() => (hydrated ? { value: read(), loaded: true } : { value: empty, loaded: false }));
+  // Tuż po ożywieniu strony: wartość z pamięci zastępuje pustą (ustawienie stanu w trakcie rysowania — React rysuje od razu ponownie).
+  if (hydrated && !state.loaded) setState({ value: read(), loaded: true });
+  const writeRef = useRef(write);
+  useEffect(() => {
+    writeRef.current = write;
+  });
+  useEffect(() => {
+    if (state.loaded) writeRef.current(state.value);
+  }, [state]);
+  const set = useCallback<Dispatch<SetStateAction<T>>>((next) => {
+    setState((current) => ({ value: typeof next === 'function' ? (next as (value: T) => T)(current.value) : next, loaded: current.loaded }));
+  }, []);
+  return [state.value, set, state.loaded];
+}
+
+/**
+ * Rysuje `children` tylko w przeglądarce (0.11); na serwerze i przy pierwszym rysowaniu strony z serwera —
+ * `fallback`. Dla części strony, które nie mają sensu w HTML z serwera: koszyk, formularz zamówienia, widok 3D.
+ */
+export function ClientOnly({ children, fallback = null }: { children: ReactNode; fallback?: ReactNode }) {
+  return <>{useHydrated() ? children : fallback}</>;
 }

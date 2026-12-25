@@ -105,6 +105,25 @@ test('te same tytuły i opisy, za długi tytuł, brak opisu', async () => {
   assert.match(formatReport(report), /^UWAGA {2}\/o-nas: tytuł ma 80 znaków[\s\S]*SEO: 2 podstron bez błędów, uwag: 2\.$/);
 });
 
+test('odmiana podstrony (adres z ?…): liczy się adres kanoniczny — bez własnego miejsca w mapie i bez własnego tytułu', async () => {
+  const pages = good();
+  pages['/'] = { body: html({ path: '/', body: '<h1>Start</h1><a href="/o-nas">O nas</a><a href="/o-nas?filtr=1">Filtr</a><a href="/szukaj?q=x">Szukaj</a><img src="/a.png" alt="">' }) };
+  // Ten sam tytuł, opis i adres kanoniczny co /o-nas: to ta sama podstrona.
+  pages['/o-nas?filtr=1'] = { body: html({ path: '/o-nas' }) };
+  // Odmiana wskazuje podstronę, której nie ma — błąd; sama odmiana nie liczy się jako podstrona.
+  pages['/szukaj?q=x'] = { body: html({ path: '/szukaj' }) };
+  let report = await run(pages);
+  assert.deepEqual(messages(report), [`/szukaj?q=x: adres kanoniczny (${ORIGIN}/szukaj) wskazuje podstronę, która odpowiada 404`]);
+  assert.deepEqual(messages(report, 'warning'), []);
+  assert.deepEqual(report.pages.sort(), ['/', '/o-nas']);
+
+  // Adres z ?… bez adresu kanonicznego na inną podstronę jest osobną podstroną: te same zasady co zwykle.
+  pages['/szukaj?q=x'] = { body: html({ path: '/szukaj?q=x', title: 'Tytuł /o-nas' }) };
+  report = await run(pages);
+  assert.deepEqual(messages(report), ['/o-nas: ten sam tytuł „Tytuł /o-nas” mają też: /szukaj?q=x']);
+  assert.deepEqual(messages(report, 'warning'), ['/szukaj?q=x: nie ma jej w mapie strony (odnośnik z /) — dodaj rekordy podstron albo oznacz ją index: false']);
+});
+
 test('mapa strony i odnośniki: zepsuty odnośnik, noindex w mapie, podstrona poza mapą, przekierowanie w mapie', async () => {
   const pages = good();
   pages['/'] = { body: html({ path: '/', body: '<h1>Start</h1><a href="/o-nas">O nas</a><a href="/zepsuty">Zepsuty</a><a href="/poza-mapa">Poza mapą</a><a href="mailto:x@example.com">Mail</a><a href="https://inna.example/x">Obca</a>' }) };

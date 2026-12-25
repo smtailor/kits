@@ -1,6 +1,7 @@
 // Strona w przeglądarce: treść z aplikacji (opublikowana) albo z edytora SMTailor (podgląd szkicu).
 import { Component, createContext, useCallback, useContext, useEffect, useInsertionEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react';
 import type { BlockColors, BlockContext, ResolvedContent, ResolvedVariant, SectionInstance, Site, SiteContent, SiteHead, Values } from './define.js';
+import { usesBlocks } from './define.js';
 import {
   PREVIEW_PARAM,
   SITE_CONTRACT,
@@ -21,7 +22,7 @@ export { fill, paragraphs, lines, buttonStyle } from './format.js';
 // Sklep SMTailor: katalog i koszyk.
 export { useShopCatalog, useCart } from './shop-react.js';
 // Dane ekranów w HTML z serwera i stan z serwera strony (0.10).
-export { useSiteData, serverState, createSiteDataStore, SERVER_STATE_KEY } from './data.js';
+export { useSiteData, serverState, createSiteDataStore, SERVER_STATE_KEY, useHydrated, useStored, ClientOnly, DataProvider } from './data.js';
 export type { SiteData, SiteDataStore, ServerState } from './data.js';
 
 type SiteState = {
@@ -377,7 +378,9 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
     setPageHeadOwn((current) => (current.title === next.title && current.description === next.description ? current : next));
   }, []);
   // Dane ekranów: na serwerze magazyn z `data`, w przeglądarce — dane zapisane w HTML przez serwer strony.
-  const [dataStore] = useState<SiteDataStore>(() => data || createSiteDataStore(serverState()?.data));
+  // Magazyn danych ekranów: z serwera strony (`data`), z `DataProvider` nad stroną albo własny ze stanu w HTML.
+  const outerData = useContext(DataContext);
+  const [dataStore] = useState<SiteDataStore>(() => data || outerData || createSiteDataStore(serverState()?.data));
 
   // Ustawienia strony: tytuł karty, opis i ikona (podstrona może mieć własny tytuł i opis). Zanim przyjdzie
   // treść, zostaje to, co ma index.html.
@@ -510,20 +513,19 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
   }, [site, content.theme]);
 
   // Warianty z biblioteki: CSS biblioteki trafia do <head> dopiero, gdy strona rysuje choć jeden wariant.
-  const usesBlocks = useMemo(() => {
-    if (!site.blocks) return false;
-    if (Object.keys(content.screenVariants).some((type) => site.screenVariant(type, content.screenVariants[type]))) return true;
-    return Object.values(content.pages).some((page) => page.sections.some((section) => section.variant && site.sectionVariant(section)));
-  }, [site, content]);
+  const withBlocks = useMemo(() => usesBlocks(site, content), [site, content]);
   useInsertionEffect(() => {
     const library = site.blocks;
-    if (!usesBlocks || !library || !library.css || typeof document === 'undefined') return undefined;
+    if (!withBlocks || !library || !library.css || typeof document === 'undefined') return undefined;
+    const id = `${library.name}@${library.version}`;
+    // Serwer strony (0.11) podał już CSS biblioteki w HTML — drugi raz go nie dokładamy.
+    if (Array.from(document.head.querySelectorAll('[data-smtailor-blocks]')).some((node) => node.getAttribute('data-smtailor-blocks') === id)) return undefined;
     const style = document.createElement('style');
-    style.setAttribute('data-smtailor-blocks', `${library.name}@${library.version}`);
+    style.setAttribute('data-smtailor-blocks', id);
     style.textContent = library.css;
     document.head.appendChild(style);
     return () => style.remove();
-  }, [site, usesBlocks]);
+  }, [site, withBlocks]);
 
   const go = useCallback((path: string) => {
     const run = navigateRef.current;

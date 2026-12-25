@@ -69,6 +69,17 @@ test('każda podstrona ma własny tytuł i opis, także bez wpisanych przez wła
   assert.ok(about.description.length <= 155 && about.description.endsWith('…'), about.description);
   assert.notEqual(about.description, home.description);
 
+  // Podstrona bez tekstu do streszczenia (lista, formularz): „Nazwa — opis strony”, nie ten sam opis co strona główna.
+  const described = { ...input, content: { settings: { description: 'Komputery na zamówienie.' } } };
+  assert.equal(pageSeo(described, '/').description, 'Komputery na zamówienie.');
+  assert.equal(pageSeo(described, '/komputery/demo').description, 'Wysyłka w 24 godziny.', 'ekran z tekstem: jego początek');
+  const bare = defineSite({ name: 'Sklep', sections: [hero], screens: [cart], pages: [{ id: 'start', path: '/', title: 'Start', sections: [{ type: 'hero' }] }, { id: 'lista', path: '/lista', title: 'Lista życzeń', screen: 'cart' }] });
+  assert.equal(pageSeo({ sites: bare, content: { settings: { description: 'Komputery na zamówienie.' } }, origin: 'https://sklep.example' }, '/lista').description, 'Lista życzeń — Komputery na zamówienie.');
+  // Tytuł podany wprost taki sam jak nazwa podstrony (usePageTitle na ekranie) nie zmienia opisu.
+  assert.equal(bare.pageHead(bare.resolve({ settings: { description: 'Komputery na zamówienie.' } }), 'lista', 'Lista życzeń').description, 'Lista życzeń — Komputery na zamówienie.');
+  assert.equal(bare.pageHead(bare.resolve({ settings: { description: 'Komputery na zamówienie.' } }), 'lista', 'Gamer 1').description, 'Gamer 1 — Komputery na zamówienie.');
+  assert.equal(bare.pageHead(bare.resolve({ settings: { description: 'Komputery na zamówienie.' } }), 'lista', 'Gamer 1', 'Własny opis.').description, 'Własny opis.');
+
   // Właściciel wpisał tytuł i opis podstrony oraz opis strony: mają pierwszeństwo.
   const content = { settings: { title: 'Sklep Komputerowy', description: 'Komputery na zamówienie.' }, pageMeta: { 'o-nas': { title: 'Kim jesteśmy', description: 'Poznaj nas.' } } };
   const own = { ...input, content };
@@ -108,8 +119,8 @@ test('podstrona rekordu: tytuł, opis, zdjęcie i dane produktu; brak rekordu to
   const sold = pageSeo(withRecords, '/komputery/biuro%202');
   assert.equal(sold.title, 'Biuro 2 · Sklep');
   assert.equal((sold.jsonLd.find((item) => item['@type'] === 'Product') as any).offers.availability, 'https://schema.org/OutOfStock');
-  // Bez opisu rekordu: tekst ekranu.
-  assert.equal(sold.description, 'Wysyłka w 24 godziny.');
+  // Bez opisu rekordu: nazwa rekordu i tekst ekranu — każda podstrona rekordu ma inny opis.
+  assert.equal(sold.description, 'Biuro 2 — Wysyłka w 24 godziny.');
 
   const gone = pageSeo(withRecords, '/komputery/nie-ma');
   assert.equal(gone.status, 404);

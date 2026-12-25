@@ -321,6 +321,13 @@ export interface SiteDef {
    * Domyślnie SMTailor: https://smtailor.com i https://*.smtailor.com.
    */
   previewOrigins?: string[];
+  /**
+   * Stare adresy (0.11): adres, pod którym kiedyś była podstrona → adres, pod którym jest teraz, np.
+   * `{ '/czesci': '/konfigurator' }`. Serwer strony odpowiada na stary adres przekierowaniem na stałe (301),
+   * więc wyszukiwarka przenosi pozycję na nowy adres, a zapisane odnośniki działają. Nowy adres to adres
+   * w tej stronie (`/…`) albo pełny adres `https://…`.
+   */
+  redirects?: Record<string, string>;
 }
 
 /** Wygląd jednej sekcji ustawiony w SMTailor. */
@@ -546,6 +553,8 @@ export interface Site {
   readonly name: string;
   readonly def: SiteDef;
   readonly previewOrigins: string[];
+  /** Stare adresy → nowe (0.11), sprawdzone: do tras przekierowań w aplikacji (`Object.entries(site.redirects)`). */
+  readonly redirects: Record<string, string>;
   section(type: string): SectionDef<any> | undefined;
   screen(type: string): ScreenDef | undefined;
   page(id: string): PageDef | undefined;
@@ -650,6 +659,16 @@ export function sliceContent(
  * });
  * ```
  */
+/**
+ * Czy treść rysuje choć jeden wygląd z biblioteki wariantów (`defineSite({ blocks })`). Wtedy strona potrzebuje
+ * CSS biblioteki: przeglądarka dokłada go do `<head>`, serwer strony (0.11) podaje go od razu w HTML.
+ */
+export function usesBlocks(site: Site, content: ResolvedContent): boolean {
+  if (!site.blocks) return false;
+  if (Object.keys(content.screenVariants).some((type) => site.screenVariant(type, content.screenVariants[type]))) return true;
+  return Object.values(content.pages).some((page) => page.sections.some((section) => section.variant && site.sectionVariant(section)));
+}
+
 export function defineSite(def: SiteDef): Site {
   const problems: string[] = [];
   if (!def || typeof def !== 'object') throw new SiteDefinitionError(['defineSite potrzebuje opisu strony']);
@@ -805,6 +824,15 @@ export function defineSite(def: SiteDef): Site {
     pages.set(page.id, page);
   }
   if (!pages.size) problems.push('pages: podaj co najmniej jedną stronę');
+  const redirects: Record<string, string> = {};
+  for (const [from, to] of Object.entries(def.redirects || {})) {
+    const old = from.length > 1 ? from.replace(/\/+$/, '') : from;
+    if (!/^\/[^?#\s]+$/.test(old) || old.includes(':')) problems.push(`redirects["${from}"]: stary adres zaczyna się od „/” i nie ma parametrów ani „?”`);
+    else if (typeof to !== 'string' || !(/^\/(?!\/)[^\s]*$/.test(to) || /^https?:\/\/[^\s]+$/i.test(to))) problems.push(`redirects["${from}"]: nowy adres to „/…” albo pełny adres https://…`);
+    else if (to.split(/[?#]/)[0] === old) problems.push(`redirects["${from}"]: stary i nowy adres są takie same`);
+    else if ([...pages.values()].some((page) => !page.path.includes(':') && (page.path.length > 1 ? page.path.replace(/\/+$/, '') : page.path) === old)) problems.push(`redirects["${from}"]: pod tym adresem jest podstrona — stary adres nie może być adresem strony`);
+    else redirects[old] = to;
+  }
   if (problems.length) throw new SiteDefinitionError(problems);
 
   const patterns = [...pages.values()].map((page) => ({ page, pattern: pathPattern(page.path) }));
@@ -931,6 +959,7 @@ export function defineSite(def: SiteDef): Site {
     name: def.name,
     def,
     previewOrigins,
+    redirects,
     section: (type) => sections.get(type),
     screen: (type) => screens.get(type),
     page: (id) => pages.get(id),
@@ -1019,7 +1048,17 @@ export function defineSite(def: SiteDef): Site {
       const given = typeof pageDescription === 'string' ? pageDescription.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
       // Opis: podany wprost → opis podstrony → strona główna: opis strony, inne: początek treści podstrony.
       const summary = page && content ? pageSummary(page, content) : '';
-      const description = given || meta?.description || (home ? base.description || summary : summary || base.description);
+      // Każda podstrona ma własny opis (0.11): gdy nie ma czego streścić (formularz, lista) albo tytuł podano wprost
+      // bez opisu (produkt, wpis) — „Nazwa — opis”, a nie ten sam opis co strona główna.
+      const label = direct ? pageTitle!.replace(/\s+/g, ' ').trim() : home || !page ? '' : meta?.title || page.title;
+      const named = direct && label !== (meta?.title || page?.title || '');
+      const withLabel = (text: string) => (text && label ? summarize([`${label} — ${text}`]) : text);
+      let description: string;
+      if (given) description = given;
+      else if (named) description = withLabel(meta?.description || summary || base.description);
+      else if (meta?.description) description = meta.description;
+      else if (home) description = base.description || summary;
+      else description = summary || withLabel(base.description);
       return { ...base, title: own || base.title, description };
     },
     head(settings, pageTitle) {

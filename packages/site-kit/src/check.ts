@@ -167,6 +167,12 @@ export async function checkSite(options: CheckOptions): Promise<SeoReport> {
     const page = read(response.status === 200 || response.status === 404 ? await response.text() : '', response.status, response.headers);
     facts.set(path, page);
     if (response.status !== 200) continue;
+    // Adres z `?…`, którego adres kanoniczny wskazuje inną podstronę, to jej odmiana — sprawdzamy też tę podstronę.
+    const main = path.includes('?') && page.canonical ? pathOf(page.canonical) : null;
+    if (main && main !== path && !seen.has(main)) {
+      seen.add(main);
+      queue.push(main);
+    }
     for (const href of page.links) {
       if (/^(mailto:|tel:|#|javascript:)/i.test(href)) continue;
       let target: string | null = null;
@@ -201,6 +207,15 @@ export async function checkSite(options: CheckOptions): Promise<SeoReport> {
     for (const src of page.imagesWithoutAlt) problem(path, `zdjęcie bez opisu (alt): ${src}`);
     for (const url of page.insecure) warning(path, `zasób po http zamiast https: ${url}`);
     if (noindex) continue;
+
+    // Odmiana podstrony (adres z `?…`: filtr, wybrany produkt w konfiguratorze): dla wyszukiwarki liczy się adres
+    // kanoniczny, więc odmiana nie musi być w mapie strony ani mieć własnego tytułu — musi wskazywać istniejącą podstronę.
+    const mainPath = path.includes('?') && page.canonical ? pathOf(page.canonical) : null;
+    if (mainPath && mainPath !== path) {
+      const target = facts.get(mainPath);
+      if (!target || target.status !== 200) problem(path, `adres kanoniczny (${page.canonical}) wskazuje podstronę, która odpowiada ${target ? target.status : 'błędem'}`);
+      continue;
+    }
 
     // Podstrona dla wyszukiwarek.
     if (!listed && !hidden) warning(path, `nie ma jej w mapie strony${from ? ` (odnośnik z ${from})` : ''} — dodaj rekordy podstron albo oznacz ją index: false`);
@@ -237,7 +252,14 @@ export async function checkSite(options: CheckOptions): Promise<SeoReport> {
     else if (bare(slashed.headers.get('location') || '') !== sample) problem(`${sample}/`, `przekierowuje na ${slashed.headers.get('location')} zamiast ${sample}`);
   }
 
-  const pages = [...facts.entries()].filter(([, page]) => page.status === 200).map(([path]) => path);
+  // Odmiany podstron (adresy z `?…` o innym adresie kanonicznym) nie są osobnymi podstronami.
+  const pages = [...facts.entries()]
+    .filter(([path, page]) => {
+      if (page.status !== 200) return false;
+      const main = path.includes('?') && page.canonical ? pathOf(page.canonical) : null;
+      return !main || main === path;
+    })
+    .map(([path]) => path);
   const errors = issues.filter((item) => item.level === 'error').length;
   return { pages, issues, errors, warnings: issues.length - errors };
 }

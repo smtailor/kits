@@ -265,11 +265,13 @@ nginx przy zbudowanej stronie (Vite):
 | Co | Skąd |
 |---|---|
 | treść w HTML (nagłówki, teksty, produkty) — robot nie musi uruchamiać JavaScriptu | `render` z `src/entry-server` |
-| `<title>` i opis każdej podstrony, zawsze inne | SMTailor („Ta podstrona w wyszukiwarce”), a bez wpisu: „Nazwa podstrony · Tytuł strony” i początek treści |
+| `<title>` i opis każdej podstrony, zawsze inne | SMTailor („Ta podstrona w wyszukiwarce”), a bez wpisu: „Nazwa podstrony · Tytuł strony” i początek treści; gdy treści do streszczenia nie ma — „Nazwa — opis strony” (0.11) |
 | adres kanoniczny, `hreflang` wersji językowych, `<html lang>` | adresy z opisu strony, adres główny z API (`site.origin`) |
 | podgląd linku (Open Graph), dane strukturalne (`WebSite`, `Organization`, `BreadcrumbList`, `Product`) | treść i ustawienia strony, rekordy podstron |
 | `/sitemap.xml` i `/robots.txt` | strony z opisu strony i rekordy podstron z `:fragmentem` (app-kit `site.records`) |
 | status 404 dla adresu, którego nie ma; przekierowanie adresu z ukośnikiem na końcu | opis strony |
+| przekierowanie na stałe (301) ze starego adresu podstrony (0.11) | `redirects` w opisie strony |
+| kolory i krój pisma z SMTailor oraz CSS wybranych wyglądów już w HTML — bez mignięcia domyślnym wyglądem (0.11) | treść strony, biblioteka wariantów |
 | kompresja, pamięć podręczna plików, gotowe podstrony w pamięci serwera | serwer strony |
 | odświeżenie po publikacji w SMTailor | `POST /__smtailor/refresh` (app-kit `site.onPublish`) |
 
@@ -318,6 +320,54 @@ Kod rysowany na serwerze nie może sięgać do `window`, `document` ani `localSt
 tylko w `useEffect` i w obsłudze zdarzeń. Błąd rysowania nie psuje strony: robot dostaje wtedy nagłówek SEO,
 a treść rysuje przeglądarka (błąd jest w logu serwera).
 
+5. Stare adresy. Podstrona zmieniła adres albo zniknęła — wpisz to w opisie strony, a serwer strony odpowie
+   przekierowaniem na stałe i wyszukiwarka przeniesie pozycję na nowy adres:
+
+```js
+defineSite({
+  redirects: { '/czesci': '/konfigurator', '/blog/stary-wpis': '/blog/nowy-wpis' },
+  // …
+});
+```
+
+   W aplikacji te same adresy bierze router: `Object.entries(site.redirects)` (przejście bez przeładowania
+   i praca bez serwera strony).
+
+### Pamięć przeglądarki przy starcie z serwera (0.11)
+
+Pierwszy rysunek w przeglądarce musi być taki sam jak HTML z serwera, a serwer nie zna koszyka, zalogowanego
+klienta ani niczego z `localStorage`. Zamiast czytać pamięć w trakcie rysowania:
+
+```jsx
+import { ClientOnly, useHydrated, useStored } from '@smtailor/site-kit/react';
+
+// Wartość z pamięci przeglądarki: na serwerze i przy pierwszym rysunku `empty`, zaraz potem zapisana wartość.
+const [lines, setLines, loaded] = useStored(readCart, writeCart, []);
+
+const hydrated = useHydrated();        // false na serwerze i przy pierwszym rysunku, potem true
+
+// Ekran, który ma sens tylko w przeglądarce (koszyk, zamówienie, konto): serwer rysuje `fallback`.
+<ClientOnly fallback={<Skeleton />}><Checkout /></ClientOnly>
+```
+
+`useCart` (sklep SMTailor) działa tak od razu i zwraca `loaded`. Dopóki `loaded` jest `false`, nie pokazuj
+„koszyk jest pusty” — pokaż szkielet.
+
+Dostawca danych aplikacji, który stoi **nad** `SiteProvider` (np. katalog sklepu potrzebny w nagłówku),
+dostaje magazyn danych serwera przez `DataProvider`:
+
+```jsx
+export function Shop({ initialContent, data }) {
+  return (
+    <DataProvider data={data}>         {/* `data` z render({ url, content, data }) */}
+      <ShopProvider>                   {/* useSiteData / useShopCatalog działają już tutaj */}
+        <Pages initialContent={initialContent} />
+      </ShopProvider>
+    </DataProvider>
+  );
+}
+```
+
 ### Dane ekranów w HTML — `useSiteData`
 
 Ekran, który pobiera dane (lista produktów, wpis), dostaje je już na serwerze:
@@ -331,6 +381,11 @@ Serwer wywołuje funkcję, czeka na wynik (najdłużej 4 s) i rysuje stronę z d
 samych danych bez drugiego pobierania. `useShopCatalog` działa tak od razu — produkty sklepu są w HTML.
 Wynik musi dać się zapisać jako JSON.
 
+Od 0.11 serwer pamięta wynik przez minutę (`dataTtlMs` w `createSiteServer`), więc
+wszystkie podstrony — także adresy z `?…` — korzystają z jednego pobrania. Podstrona z danymi ekranów jest
+po tym czasie odświeżana w tle: odwiedzający dostaje od razu gotową wersję, następny już nową. Gdy pobranie
+się nie uda, serwer próbuje ponownie po 5 s, a nie dopiero po publikacji w SMTailor.
+
 ### Strażnik SEO w CI
 
 ```
@@ -343,7 +398,11 @@ więcej niż jeden `<h1>`, brak tytułu albo ten sam tytuł na dwóch podstronac
 brak `lang` albo `viewport`, zdjęcie bez `alt`, odnośnik do adresu, którego nie ma, `noindex` albo
 przekierowanie w mapie strony, wersja językowa bez odnośnika zwrotnego, zepsute dane strukturalne, adres, którego
 nie ma, z odpowiedzią inną niż 404. **Uwagi**: brak albo powtórzony opis, za długi tytuł lub opis, podstrona
-z odnośnika, której nie ma w mapie strony.
+z odnośnika, której nie ma w mapie strony, odnośnik do starego adresu (przekierowanie).
+
+Adres z `?…`, którego adres kanoniczny wskazuje inną podstronę (filtr listy, wybrany produkt w konfiguratorze),
+to odmiana tej podstrony (0.11): nie musi być w mapie strony ani mieć własnego tytułu — strażnik sprawdza
+tylko, czy wskazana podstrona istnieje.
 
 ### Bez serwera strony
 

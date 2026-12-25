@@ -9,7 +9,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
-import { sliceContent, type PageDef, type Site, type SiteContent } from './define.js';
+import { sliceContent, usesBlocks, type PageDef, type Site, type SiteContent } from './define.js';
 import { PREVIEW_PARAM } from './protocol.js';
 import { SERVER_STATE_KEY, createSiteDataStore, type ServerState, type SiteDataStore } from './data.js';
 import { cleanPath, injectSeo, pageSeo, robotsTxt, sitemapEntries, sitemapXml, trimOrigin, type PageRecords, type PageSeo, type SeoInput } from './seo.js';
@@ -56,6 +56,11 @@ export interface SiteServerOptions {
   contentTtlMs?: number;
   /** Ile najdłużej czekać na dane ekranów przy rysowaniu (ms). Domyślnie 4000. */
   dataTimeoutMs?: number;
+  /**
+   * Jak długo serwer trzyma dane ekranów (`useSiteData`: katalog sklepu, lista ofert) i strony z nimi narysowane
+   * (0.11). Po tym czasie gość dostaje jeszcze poprzednią stronę, a nowa rysuje się w tle. Domyślnie 60 s.
+   */
+  dataTtlMs?: number;
   log?: (line: string) => void;
   fetch?: typeof fetch;
 }
@@ -86,6 +91,14 @@ const scriptJson = (value: unknown) =>
   JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
 const etagOf = (body: string | Buffer) => `W/"${createHash('sha1').update(body).digest('base64url')}"`;
+
+/** Zmienne wyglądu jako reguła CSS do `<head>`; wartości, które mogłyby wyjść poza regułę, pomijamy. */
+export function themeStyle(vars: Record<string, string>): string {
+  const rules = Object.entries(vars)
+    .filter(([name, value]) => /^--[A-Za-z0-9_-]+$/.test(name) && typeof value === 'string' && value !== '' && !/[<>{};\n\r\\]/.test(value))
+    .map(([name, value]) => `${name}:${value}`);
+  return rules.length ? `<style data-smtailor-theme>:root{${rules.join(';')}}</style>` : '';
+}
 
 /** Czeka na dane, o które poprosiły ekrany; wynik trafia do magazynu, a błąd oznacza „pobierze przeglądarka”. */
 export async function settleSiteData(store: SiteDataStore, timeoutMs: number): Promise<void> {
@@ -129,6 +142,7 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
   const rootId = options.rootId || 'root';
   const ttl = options.contentTtlMs ?? 60_000;
   const dataTimeout = options.dataTimeoutMs ?? 4000;
+  const dataTtl = options.dataTtlMs ?? 60_000;
   const log = options.log || ((line: string) => console.error(line));
   const doFetch = options.fetch || fetch;
   const runtime = options.runtime || { apiUrl };
@@ -240,10 +254,49 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
     return queued;
   }
 
-  // ── Gotowe podstrony: HTML liczony raz na wersję treści ──
-  type Page = { status: number; html: string; etag: string; robots: string };
-  const pages = new Map<string, { stamp: string; page: Page }>();
+  // ── Dane ekranów: pobrane raz służą wszystkim podstronom przez `dataTtl` (katalog sklepu, lista ofert) ──
+  const dataCache = new Map<string, { value: unknown; at: number }>();
+  const MAX_DATA = 200;
+  const cachedData = (key: string): unknown => {
+    const hit = dataCache.get(key);
+    return hit && Date.now() - hit.at < dataTtl ? hit.value : undefined;
+  };
+  const keepData = (key: string, value: unknown) => {
+    dataCache.delete(key);
+    if (dataCache.size >= MAX_DATA) dataCache.delete(dataCache.keys().next().value!);
+    dataCache.set(key, { value, at: Date.now() });
+  };
+
+  // ── CSS biblioteki wariantów pod stałym adresem (skrót w nazwie — przeglądarka trzyma go rok) ──
+  const blockSheets = new Map<string, string>();
+  const blockSheetFor = (site: Site): { href: string; id: string } | null => {
+    const library = site.blocks;
+    if (!library || !library.css) return null;
+    const hash = createHash('sha1').update(library.css).digest('base64url').slice(0, 12);
+    blockSheets.set(hash, library.css);
+    return { href: `/__smtailor/blocks-${hash}.css`, id: `${library.name}@${library.version}` };
+  };
+  for (const site of sites) blockSheetFor(site);
+
+  // ── Gotowe podstrony: HTML liczony raz na wersję treści; strona z danymi ekranów — odświeżana co `dataTtl` ──
+  type Page = { status: number; html: string; etag: string; robots: string; expires: number };
+  type PageEntry = { stamp: string; page: Page; rebuilding: Promise<void> | null };
+  const pages = new Map<string, PageEntry>();
   const MAX_PAGES = 500;
+  const MAX_PAGES_BYTES = 48 * 1024 * 1024;
+  let pagesBytes = 0;
+  const dropPage = (key: string) => {
+    const entry = pages.get(key);
+    if (!entry) return;
+    pagesBytes -= entry.page.html.length;
+    pages.delete(key);
+  };
+  const keepPage = (key: string, stamp: string, built: Page) => {
+    dropPage(key);
+    while (pages.size && (pages.size >= MAX_PAGES || pagesBytes + built.html.length > MAX_PAGES_BYTES)) dropPage(pages.keys().next().value!);
+    pages.set(key, { stamp, page: built, rebuilding: null });
+    pagesBytes += built.html.length;
+  };
 
   const originFor = (state: Published, req: IncomingMessage) => {
     if (fixedOrigin) return fixedOrigin;
@@ -263,28 +316,40 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
     defaultLang,
   });
 
-  async function renderBody(seo: PageSeo, url: string, state: Published): Promise<{ body: string; data: Record<string, unknown>; content: SiteContent | null } | null> {
+  // Odświeżenie na prośbę API (publikacja treści, zmiana danych aplikacji): nowa treść i dane ekranów pobrane od nowa.
+  async function refreshAll(): Promise<Published> {
+    const state = await refreshNow();
+    dataCache.clear();
+    for (const [key, entry] of [...pages]) if (entry.page.expires) dropPage(key);
+    return state;
+  }
+
+  type Rendered = { body: string; data: Record<string, unknown>; content: SiteContent | null; usedData: boolean; failedData: boolean };
+  async function renderBody(seo: PageSeo, url: string, state: Published): Promise<Rendered | null> {
     if (!options.render) return null;
     // Treść dla przeglądarki: cała w języku podstrony, a gdy jest duża — tylko ta podstrona (ekrany zawsze wszystkie).
     const language = seo.site.language;
     let content = sliceContent(state.content, { language });
     if (content && JSON.stringify(content).length > 64_000) content = sliceContent(state.content, { language, pages: seo.page ? [seo.page.id] : [] });
     const store = createSiteDataStore();
+    store.cached = cachedData;
     const input: RenderInput = { url, path: cleanPath(url), site: seo.site, page: seo.page, params: seo.params, status: seo.status, content, data: store };
     let body = await options.render(input);
     // Ekrany poprosiły o dane: czekamy i rysujemy jeszcze raz (najwyżej dwa razy — dane zależne od danych).
     for (let pass = 0; pass < 2 && store.pending.size; pass += 1) {
+      const asked = [...store.pending.keys()];
       await settleSiteData(store, dataTimeout);
+      for (const key of asked) if (Object.prototype.hasOwnProperty.call(store.values, key)) keepData(key, store.values[key]);
       body = await options.render(input);
     }
-    return { body, data: store.values, content };
+    return { body, data: store.values, content, usedData: Object.keys(store.values).length > 0 || store.failed.size > 0, failedData: store.failed.size > 0 || store.pending.size > 0 };
   }
 
   async function buildPage(url: string, state: Published, origin: string, withBody: boolean): Promise<Page> {
     const html = await loadTemplate();
     const defaultLang = /<html[^>]*\slang=["']([^"']+)["']/i.exec(html)?.[1] || 'pl';
     const seo = pageSeo(seoInput(state, origin, defaultLang), url);
-    let rendered: Awaited<ReturnType<typeof renderBody>> = null;
+    let rendered: Rendered | null = null;
     if (withBody) {
       try {
         rendered = await renderBody(seo, url, state);
@@ -298,8 +363,19 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
     if (rendered) {
       const root = new RegExp(`(<div[^>]*\\sid=["']${rootId}["'][^>]*>)\\s*(</div>)`, 'i');
       if (root.test(out)) {
-        const state: ServerState = { content: rendered.content, head: { path: cleanPath(url), title: seo.title, description: seo.description }, data: rendered.data };
-        extra = `<script>window.${SERVER_STATE_KEY}=${scriptJson(state)}</script>`;
+        const browser: ServerState = { content: rendered.content, head: { path: cleanPath(url), title: seo.title, description: seo.description }, data: rendered.data };
+        // Wygląd z SMTailor od razu w HTML (0.11): zmienne wyglądu i CSS wariantów — strona nie miga domyślnymi kolorami.
+        const look: string[] = [];
+        try {
+          const resolved = seo.site.resolve(rendered.content);
+          const theme = themeStyle(seo.site.css(resolved.theme));
+          if (theme) look.push(theme);
+          const sheet = usesBlocks(seo.site, resolved) ? blockSheetFor(seo.site) : null;
+          if (sheet) look.push(`<link rel="stylesheet" href="${sheet.href}" data-smtailor-blocks="${sheet.id.replace(/[^A-Za-z0-9@._/-]/g, '')}" />`);
+        } catch (error) {
+          log(`[smtailor-site] Wygląd strony nie trafił do HTML (${error instanceof Error ? error.message : error}) — ustawi go przeglądarka.`);
+        }
+        extra = [...look, `<script>window.${SERVER_STATE_KEY}=${scriptJson(browser)}</script>`].join('\n    ');
         out = out.replace(root, (_all, open: string, close: string) => `${open}${rendered!.body}${close}`);
       } else if (!warnedRoot) {
         warnedRoot = true;
@@ -307,7 +383,9 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
       }
     }
     out = injectSeo(out, seo, extra);
-    return { status: seo.status, html: out, etag: etagOf(out), robots: seo.indexable ? '' : seo.robots };
+    // Strona z danymi ekranów żyje `dataTtl`; gdy danych nie udało się pobrać — kilka sekund, żeby spróbować ponownie.
+    const expires = !rendered || !rendered.usedData ? 0 : Date.now() + (rendered.failedData ? Math.min(5000, dataTtl) : dataTtl);
+    return { status: seo.status, html: out, etag: etagOf(out), robots: seo.indexable ? '' : seo.robots, expires };
   }
 
   async function page(url: string, req: IncomingMessage, preview: boolean): Promise<Page> {
@@ -321,10 +399,21 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
     const key = `${origin}|${cleanPath(url)}`;
     const stamp = state.stamp;
     const hit = pages.get(key);
-    if (hit && hit.stamp === stamp) return hit.page;
+    if (hit && hit.stamp === stamp) {
+      if (!hit.page.expires || Date.now() < hit.page.expires) return hit.page;
+      // Dane ekranów się zestarzały: gość dostaje poprzednią stronę od razu, nowa rysuje się w tle (jedna naraz).
+      hit.rebuilding ||= buildPage(url, state, origin, true)
+        .then((built) => {
+          if (pages.get(key) === hit) keepPage(key, stamp, built);
+        })
+        .catch((error) => log(`[smtailor-site] Odświeżenie ${cleanPath(url)}: ${error instanceof Error ? error.message : error}`))
+        .finally(() => {
+          hit.rebuilding = null;
+        });
+      return hit.page;
+    }
     const built = await buildPage(url, state, origin, true);
-    if (pages.size >= MAX_PAGES) pages.delete(pages.keys().next().value!);
-    pages.set(key, { stamp, page: built });
+    keepPage(key, stamp, built);
     return built;
   }
 
@@ -400,7 +489,7 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
 
     if (pathname === '/__smtailor/refresh') {
       if (req.method !== 'POST') return void (await send(req, res, 405, 'application/json; charset=utf-8', '{"error":"POST"}', { Allow: 'POST' }));
-      const state = await refreshNow();
+      const state = await refreshAll();
       return void (await send(req, res, 200, 'application/json; charset=utf-8', JSON.stringify({ refreshed: true, version: state.version }), { 'Cache-Control': 'no-store' }));
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -411,6 +500,12 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
     }
     if (pathname === '/runtime-config.js') {
       return void (await send(req, res, 200, 'text/javascript; charset=utf-8', `window.SMTAILOR_RUNTIME = ${scriptJson(runtime)};\n`, { 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }));
+    }
+    const sheet = /^\/__smtailor\/blocks-([A-Za-z0-9_-]{12})\.css$/.exec(pathname);
+    if (sheet) {
+      const css = blockSheets.get(sheet[1]!);
+      if (css === undefined) return void (await send(req, res, 404, 'text/plain; charset=utf-8', 'Not Found', { 'Cache-Control': 'no-cache', 'X-Robots-Tag': 'noindex' }));
+      return void (await send(req, res, 200, 'text/css; charset=utf-8', css, { 'Cache-Control': 'public, max-age=31536000, immutable', ETag: `W/"${sheet[1]}"`, 'X-Content-Type-Options': 'nosniff' }, `blocks:${sheet[1]}`));
     }
     if (pathname === '/robots.txt' || pathname === '/sitemap.xml') {
       const state = await current();
@@ -430,6 +525,13 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
     const clean = cleanPath(pathname);
     if (clean !== rawPath) {
       res.writeHead(308, { Location: `${clean}${query ? `?${query}` : ''}`, 'Cache-Control': 'public, max-age=3600' });
+      return void res.end();
+    }
+    // Stary adres podstrony: przekierowanie na stałe pod nowy (z zachowaniem `?…`).
+    const moved = sites.map((site) => site.redirects[clean]).find(Boolean);
+    if (moved) {
+      const joined = query && !moved.includes('#') ? `${moved}${moved.includes('?') ? '&' : '?'}${query}` : moved;
+      res.writeHead(301, { Location: joined, 'Cache-Control': 'public, max-age=3600' });
       return void res.end();
     }
     const preview = new URLSearchParams(query).has(PREVIEW_PARAM);
@@ -465,7 +567,7 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
       return server;
     },
     async refresh() {
-      const state = await refreshNow();
+      const state = await refreshAll();
       return { version: state.version };
     },
     close: () =>
