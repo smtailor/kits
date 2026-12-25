@@ -15,13 +15,13 @@ export interface SiteOptions {
    */
   onPublish?: (info: { version: number; publishedAt: Date }) => void | Promise<void>;
   /**
-   * Adres główny strony (0.8), np. `https://sklep.pl` — zwykle zmienna `FRONTEND_URL` (SMTailor zmienia ją, gdy
+   * Adres główny strony (0.9), np. `https://sklep.pl` — zwykle zmienna `FRONTEND_URL` (SMTailor zmienia ją, gdy
    * strona dostaje własną domenę). Serwer strony (site-kit 0.10) bierze z niego adresy kanoniczne i mapę strony,
    * więc adres tymczasowy projektu nie konkuruje w wyszukiwarce z domeną.
    */
   origin?: string | (() => string | undefined);
   /**
-   * Rekordy podstron z fragmentem `:nazwa` w adresie (0.8): id strony z opisu strony → funkcja z listą rekordów.
+   * Rekordy podstron z fragmentem `:nazwa` w adresie (0.9): id strony z opisu strony → funkcja z listą rekordów.
    * Z listy serwer strony robi adresy w mapie strony, tytuł, opis i zdjęcie w HTML, dane produktu dla wyszukiwarki
    * i status 404 dla rekordu, którego nie ma.
    *

@@ -450,7 +450,7 @@ MIT
 | Adres | Kto | Co |
 |---|---|---|
 | `GET /smtailor/site` | każdy (CORS `*`) | treść opublikowana: `{ contract, content, version, publishedAt, origin? }` |
-| `GET /smtailor/site/records` | każdy (CORS `*`) | rekordy podstron z `:fragmentem` w adresie: `{ records: { idStrony: [...] } }` (0.8) |
+| `GET /smtailor/site/records` | każdy (CORS `*`) | rekordy podstron z `:fragmentem` w adresie: `{ records: { idStrony: [...] } }` (0.9) |
 | `GET /smtailor/admin/_site` | podgląd | szkic, wersja opublikowana, `revision`, `dirty`, `canEdit`, `canPublish` |
 | `PUT /smtailor/admin/_site/draft` | edycja | zapis szkicu `{ content, revision }` (zła `revision` → 409 `SITE_CONFLICT`) |
 | `POST /smtailor/admin/_site/publish` | edycja (albo `site: { publish: 'owner' }`) | szkic staje się treścią strony |
@@ -463,7 +463,7 @@ site-kit przy wyświetlaniu.
 `site: { onPublish: ({ version, publishedAt }) => … }` — funkcja wywoływana po każdej publikacji, np. żeby strona
 rysowana na serwerze odświeżyła gotowe podstrony. Publikacja nie czeka na jej wynik; błąd trafia do logu.
 
-### Strona w wyszukiwarkach (0.8)
+### Strona w wyszukiwarkach (0.9)
 
 Serwer strony z `@smtailor/site-kit` 0.10 sam robi mapę strony, tytuły, opisy i adresy kanoniczne. Z API potrzebuje
 dwóch rzeczy:

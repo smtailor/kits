@@ -121,7 +121,7 @@ export class KitShop {
   }
 
   /**
-   * Produkty sklepu jako rekordy podstron (0.8) — do `site.records`, żeby karty produktów trafiły do mapy strony
+   * Produkty sklepu jako rekordy podstron (0.9) — do `site.records`, żeby karty produktów trafiły do mapy strony
    * i miały w HTML nazwę, opis, zdjęcie i cenę: `site: { records: { produkt: () => kit.shop.productRecords() } }`.
    * `param` — nazwa fragmentu adresu karty produktu (`/produkty/:slug` → `slug`). Bez klucza sklepu — pusta lista.
    */

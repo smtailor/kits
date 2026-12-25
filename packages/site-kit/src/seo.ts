@@ -6,7 +6,7 @@ import type { PageDef, ResolvedContent, Site, SiteContent } from './define.js';
 
 /**
  * Rekord podstrony z fragmentem `:nazwa` w adresie (produkt, wpis, realizacja). Listę rekordów podaje API
- * aplikacji (`GET /smtailor/site/records`, app-kit 0.8: `site.records`). Z niej powstają adresy w mapie strony,
+ * aplikacji (`GET /smtailor/site/records`, app-kit 0.9: `site.records`). Z niej powstają adresy w mapie strony,
  * tytuł, opis i zdjęcie w HTML oraz status 404 dla rekordu, którego nie ma.
  */
 export interface PageRecord {
