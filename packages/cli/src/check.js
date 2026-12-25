@@ -28,6 +28,8 @@ function steps(root, config) {
     if (!fs.existsSync(path.join(web, 'node_modules'))) list.push({ label: 'Strona: instalacja', cwd: web, args: ['ci', '--no-audit', '--no-fund'] });
     if (webScripts.test) list.push({ label: 'Strona: testy', cwd: web, args: ['test'] });
     if (webScripts.build) list.push({ label: 'Strona: budowa', cwd: web, args: ['run', 'build'] });
+    // Strażnik SEO (site-kit 0.10): uruchamia zbudowaną stronę i sprawdza każdą podstronę tak, jak widzi ją wyszukiwarka.
+    if (webScripts.build && webScripts.seo) list.push({ label: 'Strona: strażnik SEO', cwd: web, args: ['run', 'seo'] });
   }
   return list;
 }

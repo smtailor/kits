@@ -78,6 +78,9 @@ test('check: kroki jak w CI, instalacja tylko bez node_modules', () => {
   );
   fs.mkdirSync(path.join(root, 'api', 'node_modules'));
   assert.ok(!steps(root, config).some((s) => s.label === 'API: instalacja'));
+  // Strona ze strażnikiem SEO (skrypt `seo`): sprawdzenie po budowie.
+  fs.writeFileSync(path.join(root, 'web', 'package.json'), JSON.stringify({ scripts: { test: 'x', build: 'x', seo: 'x' } }));
+  assert.deepEqual(steps(root, config).map((s) => s.label).slice(-2), ['Strona: budowa', 'Strona: strażnik SEO']);
 });
 
 test('create: z lokalnego szablonu, bez node_modules, z nazwą i nowym repozytorium git', async () => {

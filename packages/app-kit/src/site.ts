@@ -230,7 +230,7 @@ export class SiteStore {
       const updated: any = await Site.findOneAndUpdate(
         { _id: DOC_ID, revision },
         { $set: { draft: content, draftUpdatedAt: now, draftUpdatedBy: by }, $inc: { revision: 1 } },
-        { new: true, lean: true },
+        { returnDocument: 'after', lean: true },
       );
       if (!updated) throw new KitError(409, 'SITE_CONFLICT', 'Ktoś inny zmienił w tym czasie szkic strony. Odśwież edytor, żeby zobaczyć jego zmiany.');
       return { revision: updated.revision, draftUpdatedAt: now, dirty: !same(updated.draft, updated.published) };
@@ -258,7 +258,7 @@ export class SiteStore {
     const updated: any = await this.models().Site.findOneAndUpdate(
       { _id: DOC_ID, revision: doc.revision },
       { $set: { published: doc.draft, publishedAt: now, publishedBy: by }, $inc: { version: 1, revision: 1 } },
-      { new: true, lean: true },
+      { returnDocument: 'after', lean: true },
     );
     if (!updated) throw new KitError(409, 'SITE_CONFLICT', 'Szkic zmienił się w trakcie publikacji. Spróbuj jeszcze raz.');
     await this.audit().write({ ctx, resource: '_site', recordId: DOC_ID, recordTitle: 'Strona', op: 'publish', message: `Wersja ${updated.version}` });
@@ -279,7 +279,7 @@ export class SiteStore {
     const updated: any = await this.models().Site.findOneAndUpdate(
       { _id: DOC_ID },
       { $set: { draft: doc.published ?? null, draftUpdatedAt: new Date(), draftUpdatedBy: { id: ctx.actor.id, name: ctx.actor.name } }, $inc: { revision: 1 } },
-      { new: true, lean: true },
+      { returnDocument: 'after', lean: true },
     );
     await this.audit().write({ ctx, resource: '_site', recordId: DOC_ID, recordTitle: 'Strona', op: 'discard' });
     return { revision: updated.revision, dirty: false };

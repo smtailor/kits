@@ -1,6 +1,6 @@
 {
   "name": "@smtailor/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Narzędzie programisty projektów SMTailor: praca lokalna (API, baza, strona), sprawdzenie jak w CI, nazwa projektu, nowe wersje bibliotek.",
   "license": "MIT",
   "author": "SMTailor",
