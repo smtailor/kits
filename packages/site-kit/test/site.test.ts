@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buttonStyle, defineScreen, defineSection, defineSite, defineTheme, field, fill, KIT_VERSION, lines, originAllowed, paragraphs, safeHref, SiteDefinitionError } from '../src/index.js';
+import { buttonStyle, defineScreen, defineSection, defineSite, defineTheme, field, fill, KIT_VERSION, languageContent, lines, originAllowed, paragraphs, safeHref, SiteDefinitionError, sliceContent } from '../src/index.js';
 
 const Text = () => null;
 
@@ -331,4 +331,132 @@ test('klucze elementów podglądu', async () => {
   assert.deepEqual(parseTargetKey('screen:layout'), { kind: 'screen', screen: 'layout' });
   assert.equal(parseTargetKey('section:start'), null);
   assert.equal(parseTargetKey(''), null);
+});
+
+// ── 0.9: wersje językowe, tytuł i opis podstrony, wycinek treści ────────────────────────────────────────────
+
+const LANGS = [
+  { code: 'pl', label: 'Polski', path: '/pl' },
+  { code: 'en', label: 'English', path: '/en' },
+];
+const langHero = defineSection({ type: 'hero', label: 'Nagłówek', fields: { title: field.text('Tytuł', { default: 'Tytuł' }) }, render: () => null });
+const langMenu = defineScreen({ type: 'menu', label: 'Menu', global: true, fields: { start: field.text('Start', { default: 'Start' }) } });
+const langSite = (language: 'pl' | 'en') =>
+  defineSite({
+    name: 'Języki',
+    languages: LANGS,
+    language,
+    sections: [langHero],
+    screens: [langMenu],
+    pages: [
+      {
+        id: 'home',
+        path: `/${language}`,
+        title: language === 'pl' ? 'Strona główna' : 'Home',
+        sections: [{ type: 'hero', data: { title: language === 'pl' ? 'Dzień dobry' : 'Hello' } }],
+        meta: { title: language === 'pl' ? 'Języki — strona główna' : 'Languages — home', description: language === 'pl' ? 'Opis po polsku' : 'English description' },
+        alternates: language === 'pl' ? { en: '/en' } : { pl: '/pl' },
+      },
+    ],
+  });
+
+test('wersje językowe: opis ma język, listę języków i adresy podstron w innych językach', () => {
+  const manifest = langSite('pl').manifest();
+  assert.equal(manifest.language, 'pl');
+  assert.deepEqual(manifest.languages, LANGS);
+  assert.deepEqual(manifest.pages[0].alternates, { en: '/en' });
+  assert.deepEqual(manifest.pages[0].meta, { title: 'Języki — strona główna', description: 'Opis po polsku' });
+  assert.equal(langSite('en').language, 'en');
+  // Strona w jednym języku nie ma tych pól.
+  const plain = defineSite({ name: 'Jedna', sections: [langHero], pages: [{ id: 'home', path: '/', title: 'Start', sections: [{ type: 'hero' }] }] });
+  assert.equal(plain.language, null);
+  assert.equal(plain.manifest().language, undefined);
+  assert.equal(plain.manifest().languages, undefined);
+});
+
+test('wersje językowe: treść każdego języka osobno, wygląd i ustawienia wspólne', () => {
+  const content = {
+    settings: { title: 'Wspólny tytuł' },
+    // Treść zapisana „po staremu” (bez języków) nie dotyczy strony z językami.
+    pages: { home: { sections: [{ id: 'hero-1', type: 'hero', data: { title: 'Stara treść' } }] } },
+    languages: {
+      pl: { pages: { home: { sections: [{ id: 'hero-1', type: 'hero', data: { title: 'Zmienione po polsku' } }] } }, screens: { menu: { start: 'Początek' } } },
+    },
+  };
+  const pl = langSite('pl').resolve(content);
+  assert.equal(pl.pages.home.sections[0].data.title, 'Zmienione po polsku');
+  assert.equal(pl.screens.menu.start, 'Początek');
+  assert.equal(pl.settings.title, 'Wspólny tytuł');
+  const en = langSite('en').resolve(content);
+  assert.equal(en.pages.home.sections[0].data.title, 'Hello');
+  assert.equal(en.screens.menu.start, 'Start');
+  assert.equal(en.settings.title, 'Wspólny tytuł');
+});
+
+test('wersje językowe: błędy w opisie', () => {
+  const base = { name: 'Błędy', sections: [langHero], pages: [{ id: 'home', path: '/', title: 'Start', sections: [{ type: 'hero' }] }] };
+  assert.throws(() => defineSite({ ...base, languages: LANGS }), /language: podaj język tego opisu/);
+  assert.throws(() => defineSite({ ...base, languages: LANGS, language: 'de' }), /nie ma języka „de”/);
+  assert.throws(() => defineSite({ ...base, language: 'pl' }), /język ma sens tylko razem z languages/);
+  assert.throws(() => defineSite({ ...base, languages: [{ code: 'PL', label: 'Polski', path: '/pl' }], language: 'PL' }), /kodem języka/);
+  assert.throws(
+    () => defineSite({ ...base, languages: LANGS, language: 'pl', pages: [{ ...base.pages[0], alternates: { de: '/de' } }] }),
+    /alternates\.de: nie ma takiego języka/,
+  );
+  assert.throws(() => defineSite({ ...base, settings: false, pages: [{ ...base.pages[0], meta: { title: 'X' } }] }), /settings: false sama pilnuje tytułów/);
+});
+
+test('tytuł i opis podstrony: wartości na start, zmiana w SMTailor, pierwszeństwo przed ustawieniami strony', () => {
+  const site = langSite('pl');
+  const start = site.resolve(null);
+  assert.deepEqual(start.pageMeta.home, { title: 'Języki — strona główna', description: 'Opis po polsku' });
+  assert.deepEqual(site.pageHead(start, 'home'), { title: 'Języki — strona główna', description: 'Opis po polsku', icon: '' });
+  // Tytuł podany wprost (np. nazwa produktu) wygrywa z tytułem podstrony i dostaje nazwę strony.
+  assert.equal(site.pageHead(start, 'home', 'Koszyk').title, 'Koszyk · Języki');
+  // Nieznana podstrona: ustawienia strony.
+  assert.equal(site.pageHead(start, 'brak').title, 'Języki');
+  const changed = site.resolve({
+    settings: { title: 'Sklep', description: 'Opis strony', favicon: { url: 'https://cdn.example.com/i.png', alt: '' } },
+    languages: { pl: { pageMeta: { home: { title: '  Nowy   tytuł ', description: '' } } } },
+  });
+  // Pusty opis podstrony to świadomy wybór: bierze opis strony.
+  assert.deepEqual(site.pageHead(changed, 'home'), { title: 'Nowy tytuł', description: 'Opis strony', icon: 'https://cdn.example.com/i.png' });
+  // Strona bez opisów podstron: tytuł z ustawień.
+  const plain = defineSite({ name: 'Jedna', sections: [langHero], pages: [{ id: 'home', path: '/', title: 'Start', sections: [{ type: 'hero' }] }] });
+  assert.deepEqual(plain.resolve(null).pageMeta.home, { title: '', description: '' });
+  assert.equal(plain.pageHead(plain.resolve(null), 'home').title, 'Jedna');
+  // settings: false — strona sama pilnuje nagłówka, opisów podstron nie ma.
+  const own = defineSite({ name: 'Własna', settings: false, sections: [langHero], pages: [{ id: 'home', path: '/', title: 'Start', sections: [{ type: 'hero' }] }] });
+  assert.deepEqual(own.resolve(null).pageMeta, {});
+  assert.equal(own.manifest().pages[0].meta, undefined);
+});
+
+test('sliceContent: wycinek dla jednej podstrony i języka', () => {
+  const content = {
+    contract: 'smtailor.site/1',
+    theme: { accent: '#112233' },
+    settings: { title: 'Wspólny' },
+    languages: {
+      pl: {
+        pages: { home: { sections: [] }, oferta: { sections: [] } },
+        screens: { menu: { start: 'Początek' }, stopka: { nota: 'x' } },
+        pageMeta: { home: { title: 'A' }, oferta: { title: 'B' } },
+      },
+      en: { pages: { home: { sections: [] } } },
+    },
+  };
+  assert.deepEqual(sliceContent(content, { language: 'pl', pages: ['home'], screens: ['menu'] }), {
+    contract: 'smtailor.site/1',
+    theme: { accent: '#112233' },
+    settings: { title: 'Wspólny' },
+    languages: { pl: { pages: { home: { sections: [] } }, screens: { menu: { start: 'Początek' } }, pageMeta: { home: { title: 'A' } } } },
+  });
+  // Bez listy ekranów — wszystkie ekrany języka; język bez treści — pusty wycinek.
+  assert.deepEqual(sliceContent(content, { language: 'pl', pages: [] })?.languages?.pl.screens, content.languages.pl.screens);
+  assert.deepEqual(sliceContent(content, { language: 'de', pages: ['home'] }), { contract: 'smtailor.site/1', theme: { accent: '#112233' }, settings: { title: 'Wspólny' }, languages: { de: {} } });
+  // Strona bez języków.
+  assert.deepEqual(sliceContent({ theme: { a: 1 }, pages: { a: { sections: [] }, b: { sections: [] } } }, { pages: ['b'] }), { theme: { a: 1 }, pages: { b: { sections: [] } } });
+  assert.equal(sliceContent(null), null);
+  assert.deepEqual(languageContent(content, 'en'), { pages: { home: { sections: [] } } });
+  assert.deepEqual(languageContent(content, 'toString'), {});
 });

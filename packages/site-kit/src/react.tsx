@@ -14,6 +14,8 @@ import {
   type SiteMessage,
 } from './protocol.js';
 
+import { colorProps } from './static.js';
+
 export { fill, paragraphs, lines, buttonStyle } from './format.js';
 // Sklep SMTailor: katalog i koszyk.
 export { useShopCatalog, useCart } from './shop-react.js';
@@ -298,13 +300,37 @@ export interface SiteProviderProps {
    * `{ cart: { count, href: '/koszyk' } }`. Obiekt albo funkcja, która go zwraca.
    */
   blockContext?: BlockContextInput;
+  /**
+   * Opublikowana treść pobrana na serwerze (0.9), np. w Next.js: strona jest narysowana od razu, z tą treścią,
+   * także w HTML z serwera. `null` — treść domyślna z kodu. Podaj wycinek dla bieżącej podstrony
+   * (`sliceContent`), żeby strona nie niosła całej treści. Zmiana wartości (przejście na inną podstronę)
+   * podmienia treść. Z `contentUrl` strona dodatkowo odświeża treść w przeglądarce.
+   */
+  initialContent?: SiteContent | null;
+  /**
+   * `false` — strona sama wpisuje tytuł, opis i ikonę (np. na serwerze, z `site.pageHead`), a `SiteProvider`
+   * nie zmienia nagłówka dokumentu. Domyślnie `true`.
+   */
+  head?: boolean;
   children?: ReactNode;
 }
 
-export function SiteProvider({ site, contentUrl, location, navigate, fallback = null, timeoutMs = 2500, blockContext, children }: SiteProviderProps) {
-  const preview = isPreview();
-  const [raw, setRaw] = useState<SiteContent | null>(() => (preview ? null : readCache(site)));
-  const [ready, setReady] = useState<boolean>(() => preview || !contentUrl || readCache(site) !== null);
+export function SiteProvider({ site, contentUrl, location, navigate, fallback = null, timeoutMs = 2500, blockContext, initialContent, head = true, children }: SiteProviderProps) {
+  // Strona rysowana na serwerze: pierwsze rysowanie w przeglądarce musi dać ten sam HTML, więc podgląd edytora
+  // (atrybuty zaznaczania, ukryte sekcje) włącza się dopiero po nim.
+  const server = initialContent !== undefined;
+  const [preview, setPreview] = useState<boolean>(() => (server ? false : isPreview()));
+  useEffect(() => {
+    if (server && isPreview()) setPreview(true);
+  }, [server]);
+  const [raw, setRaw] = useState<SiteContent | null>(() => (server ? (initialContent ?? null) : preview ? null : readCache(site)));
+  const [ready, setReady] = useState<boolean>(() => server || preview || !contentUrl || readCache(site) !== null);
+  // Nowa treść z serwera (inna podstrona). W podglądzie treść przysyła edytor — nie nadpisujemy jej.
+  const [given, setGiven] = useState(initialContent);
+  if (server && given !== initialContent) {
+    setGiven(initialContent);
+    if (!preview) setRaw(initialContent ?? null);
+  }
   const [mode, setMode] = useState<PreviewMode>('edit');
   // Zaznaczenie i pomniejszenie żyją poza Reactem: nakładka czyta je co klatkę, strona się nie przerysowuje.
   const selectedKey = useRef('');
@@ -321,11 +347,14 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
   const content = useMemo(() => site.resolve(raw), [site, raw]);
   const [pageTitle, setPageTitle] = useState<string | null>(null);
 
-  // Ustawienia strony: tytuł karty, opis i ikona. Zanim przyjdzie treść, zostaje to, co ma index.html.
+  // Ustawienia strony: tytuł karty, opis i ikona (podstrona może mieć własny tytuł i opis). Zanim przyjdzie
+  // treść, zostaje to, co ma index.html.
+  const pageId = location === undefined ? undefined : (site.pageForPath(location)?.id ?? null);
   useEffect(() => {
-    if (typeof document === 'undefined' || site.def.settings === false || !ready) return undefined;
-    return applySiteHead(document, site.head(content.settings, pageTitle));
-  }, [site, content.settings, pageTitle, ready]);
+    if (!head || typeof document === 'undefined' || site.def.settings === false || !ready) return undefined;
+    const current = pageId === undefined ? (site.pageForPath(window.location.pathname)?.id ?? null) : pageId;
+    return applySiteHead(document, site.pageHead(content, current, pageTitle));
+  }, [head, site, content, pageId, pageTitle, ready]);
 
   // Opublikowana treść z aplikacji.
   useEffect(() => {
@@ -538,15 +567,6 @@ function targetLabel(site: Site, target: PreviewTarget): string {
   return 'Wygląd';
 }
 
-/** Atrybuty elementu z własnymi kolorami: zmienne CSS i `data-smtailor-colors` z ustawionymi rolami. */
-function colorProps(look: { vars: Record<string, string>; colors: Partial<Record<string, string>> }) {
-  const roles = Object.keys(look.colors);
-  if (!roles.length) return {};
-  const style: Record<string, string> = { ...look.vars };
-  if (look.colors.background) style.backgroundColor = look.colors.background;
-  if (look.colors.text) style.color = look.colors.text;
-  return { 'data-smtailor-colors': roles.join(' '), style };
-}
 
 export interface EditableProps {
   'data-smtailor-area'?: string;
@@ -685,7 +705,7 @@ function SectionView({ page, instance }: { page: string; instance: SectionInstan
         ...(instance.hidden ? { 'data-smtailor-hidden': '' } : {}),
       }
     : {};
-  const own = <Render id={instance.id} data={instance.data} page={page} preview={preview} />;
+  const own = <Render id={instance.id} data={instance.data} page={page} preview={preview} content={content} />;
   // Wygląd z biblioteki wybrany w SMTailor: wariant rysuje się zamiast komponentu sekcji i sam bierze kolory.
   if (variant && blockColors) {
     return (

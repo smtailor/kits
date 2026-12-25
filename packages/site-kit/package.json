@@ -1,6 +1,6 @@
 {
   "name": "@smtailor/site-kit",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Front aplikacji w SMTailor: sekcje i ekrany z polami do edycji, wygląd (kolory, czcionki, logo) i podgląd na żywo w edytorze SMTailor.",
   "license": "MIT",
   "author": "SMTailor",
@@ -27,6 +27,10 @@
     "./react": {
       "types": "./dist/react.d.ts",
       "default": "./dist/react.js"
+    },
+    "./static": {
+      "types": "./dist/static.d.ts",
+      "default": "./dist/static.js"
     },
     "./package.json": "./package.json"
   },

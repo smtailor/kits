@@ -3,6 +3,7 @@ import { checkFields, defaultValues, field, fieldsJson, safeColor, sanitizeValue
 import { COLOR_ROLES, DEFAULT_PREVIEW_ORIGINS, KIT_VERSION, SITE_CONTRACT, type ColorRole } from './protocol.js';
 
 const TYPE_NAME = /^[a-z][a-z0-9-]{0,59}$/;
+const LANGUAGE_CODE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/;
 const SECTION_ID = /^[A-Za-z0-9_-]{1,60}$/;
 const MAX_SECTIONS = 60;
 
@@ -133,6 +134,11 @@ export interface SectionProps<D extends Values = Values> {
   page: string;
   /** Strona jest w podglądzie edytora SMTailor (dane przykładowe zamiast prawdziwych). */
   preview: boolean;
+  /**
+   * Cała treść strony połączona z definicjami (0.9) — teksty ekranów (`content.screens`) i wygląd bez hooków,
+   * więc ten sam komponent sekcji działa w `Sections` i w `StaticSections` (komponenty serwera).
+   */
+  content: ResolvedContent;
 }
 
 export interface SectionDef<D extends Values = Values> {
@@ -228,6 +234,26 @@ export interface PageDef {
   sections?: PageSectionDef[];
   /** Adres do podglądu w edytorze, gdy `path` ma fragmenty `:nazwa`. */
   previewPath?: string;
+  /**
+   * Tytuł i opis tej podstrony w wyszukiwarce na start (0.9). Właściciel zmienia je w SMTailor („Ustawienia
+   * strony” → „Ta podstrona”). Pusty tytuł — podstrona ma tytuł z ustawień strony.
+   */
+  meta?: PageMetaDef;
+  /** Adresy tej samej podstrony w innych wersjach językowych (0.9), np. `{ en: '/en/solutions' }`. */
+  alternates?: Record<string, string>;
+}
+
+/** Tytuł i opis podstrony w wyszukiwarce. */
+export interface PageMetaDef {
+  title?: string;
+  description?: string;
+}
+
+/** Wersja językowa strony (0.9): kod (`pl`, `en`, `pt-br`), nazwa w SMTailor i adres strony głównej w tym języku. */
+export interface LanguageDef {
+  code: string;
+  label: string;
+  path: string;
 }
 
 /** Wartości na start dla ustawień strony (SMTailor: „Ustawienia strony”). */
@@ -265,6 +291,15 @@ export interface SiteDef {
   screens?: ScreenDef[];
   pages: PageDef[];
   /**
+   * Wersje językowe (0.9). Każdy język ma własny opis strony (`defineSite` z tym samym `languages` i innym
+   * `language`): te same sekcje i ekrany, a strony z adresami i treścią na start w tym języku. Treść z SMTailor
+   * jest zapisana osobno dla każdego języka; wygląd i ustawienia strony są wspólne. Edytor SMTailor pokazuje
+   * wybór języka i przechodzi pod `path` wybranej wersji.
+   */
+  languages?: LanguageDef[];
+  /** Język tego opisu — jeden z `languages`. */
+  language?: string;
+  /**
    * Adresy edytora, który może pokazywać podgląd strony (postMessage). `*` zastępuje subdomenę albo port.
    * Domyślnie SMTailor: https://smtailor.com i https://*.smtailor.com.
    */
@@ -299,7 +334,26 @@ export interface SiteContent {
   settings?: Values;
   /** Wyglądy ekranów wybrane z biblioteki (rodzaj ekranu → wariant). */
   screenVariants?: Record<string, unknown>;
+  /** Tytuł i opis podstron w wyszukiwarce (0.9): id strony → `{ title, description }`. */
+  pageMeta?: Record<string, unknown>;
+  /**
+   * Strona z wersjami językowymi (0.9): strony, ekrany, ich wygląd i opisy podstron osobno dla każdego języka
+   * (kod języka → treść). `theme` i `settings` zostają wspólne.
+   */
+  languages?: Record<string, LanguageContent>;
 }
+
+/** Część treści zapisana osobno w każdym języku. */
+export interface LanguageContent {
+  pages?: Record<string, { sections?: unknown[] }>;
+  screens?: Record<string, Values>;
+  screenStyles?: Record<string, SectionStyle>;
+  screenVariants?: Record<string, unknown>;
+  pageMeta?: Record<string, unknown>;
+}
+
+/** Klucze treści, które strona z wersjami językowymi trzyma osobno dla każdego języka. */
+export const LANGUAGE_CONTENT_KEYS = ['pages', 'screens', 'screenStyles', 'screenVariants', 'pageMeta'] as const;
 
 /** Treść połączona z definicjami: każde pole ma wartość, nieznane sekcje i pola są pominięte. */
 export interface ResolvedContent {
@@ -312,6 +366,8 @@ export interface ResolvedContent {
   settings: Values;
   /** Tylko ekrany z wyglądem wybranym z biblioteki. */
   screenVariants: Record<string, VariantValue>;
+  /** Tytuł i opis każdej podstrony w wyszukiwarce (puste, gdy strona ma `settings: false`). */
+  pageMeta: Record<string, { title: string; description: string }>;
 }
 
 export interface SiteManifest {
@@ -356,7 +412,25 @@ export interface SiteManifest {
   }[];
   /** Warianty (0.8), które strona umie narysować — z biblioteki podanej w `defineSite({ blocks })`. */
   blocks?: { name: string; version: string; types: { type: string; role: string }[] };
-  pages: { id: string; path: string; title: string; group?: string; kind: 'sections' | 'screen'; screen?: string; previewPath: string; sections?: SectionInstance[] }[];
+  /**
+   * `meta` (0.9): tytuł i opis podstrony w wyszukiwarce na start — jest, gdy stronę da się tak opisać
+   * (ma ustawienia strony). `alternates` (0.9): adresy tej podstrony w innych językach.
+   */
+  pages: {
+    id: string;
+    path: string;
+    title: string;
+    group?: string;
+    kind: 'sections' | 'screen';
+    screen?: string;
+    previewPath: string;
+    sections?: SectionInstance[];
+    meta?: { title: string; description: string };
+    alternates?: Record<string, string>;
+  }[];
+  /** Wersje językowe (0.9): język tego opisu i wszystkie języki strony z adresem strony głównej. */
+  language?: string;
+  languages?: LanguageDef[];
 }
 
 export class SiteDefinitionError extends Error {
@@ -447,6 +521,15 @@ export interface Site {
   screenCss(theme: Values, type: string, style?: SectionStyle): { vars: Record<string, string>; colors: Partial<Record<ColorRole, string>> };
   /** Tytuł karty, opis i ikona z ustawień strony; `pageTitle` — tytuł bieżącej podstrony („Koszyk · Sklep”). */
   head(settings?: Values | null, pageTitle?: string | null): SiteHead;
+  /**
+   * To samo dla podstrony (0.9): jej tytuł i opis z SMTailor mają pierwszeństwo przed ustawieniami strony.
+   * Tytuł podany wprost (`pageTitle`, np. nazwa produktu) wygrywa z tytułem podstrony.
+   */
+  pageHead(content: ResolvedContent, pageId?: string | null, pageTitle?: string | null): SiteHead;
+  /** Język tego opisu (strona z wersjami językowymi) albo null. */
+  readonly language: string | null;
+  /** Wersje językowe strony; pusta lista — strona w jednym języku. */
+  readonly languages: LanguageDef[];
   /** Biblioteka wariantów strony (`defineSite({ blocks })`) albo null. */
   readonly blocks: BlockLibrary | null;
   /**
@@ -463,6 +546,47 @@ export interface Site {
   blockColors(theme: Values, element: { kind: 'section' | 'screen'; type: string }, style?: SectionStyle): BlockColors;
   /** Opis dla SMTailor: pola sekcji, ekranów i wyglądu, strony i ich sekcje na start. */
   manifest(): SiteManifest;
+}
+
+/** Część treści w danym języku (strona z wersjami językowymi); bez niej pusta — strona pokaże treść na start. */
+export function languageContent(content: SiteContent | null | undefined, language: string): LanguageContent {
+  const all = content && typeof content === 'object' && content.languages && typeof content.languages === 'object' ? content.languages : null;
+  const own = all && Object.prototype.hasOwnProperty.call(all, language) ? all[language] : null;
+  return own && typeof own === 'object' && !Array.isArray(own) ? own : {};
+}
+
+/**
+ * Wycinek treści dla jednej podstrony — do przekazania z serwera do przeglądarki (`SiteProvider initialContent`),
+ * żeby strona nie niosła treści wszystkich podstron i języków. Zostają: wygląd, ustawienia strony, wybrane strony
+ * (`pages`) i ekrany (`screens`; bez listy — wszystkie) w języku `language` (albo całej strony bez języków).
+ */
+export function sliceContent(
+  content: SiteContent | null | undefined,
+  options: { language?: string | null; pages?: string[]; screens?: string[] } = {},
+): SiteContent | null {
+  if (!content || typeof content !== 'object') return null;
+  const source: LanguageContent = options.language ? languageContent(content, options.language) : content;
+  const pick = <T,>(bag: Record<string, T> | undefined, keys: string[] | undefined): Record<string, T> | undefined => {
+    if (!bag || typeof bag !== 'object') return undefined;
+    if (!keys) return bag;
+    const out: Record<string, T> = {};
+    for (const key of keys) if (Object.prototype.hasOwnProperty.call(bag, key)) out[key] = bag[key];
+    return out;
+  };
+  const part: LanguageContent = {
+    pages: pick(source.pages, options.pages),
+    screens: pick(source.screens, options.screens),
+    screenStyles: pick(source.screenStyles, options.screens),
+    screenVariants: pick(source.screenVariants, options.screens),
+    pageMeta: pick(source.pageMeta, options.pages),
+  };
+  for (const key of Object.keys(part) as (keyof LanguageContent)[]) if (part[key] === undefined) delete part[key];
+  const shared: SiteContent = {
+    ...(content.contract ? { contract: content.contract } : {}),
+    ...(content.theme ? { theme: content.theme } : {}),
+    ...(content.settings ? { settings: content.settings } : {}),
+  };
+  return options.language ? { ...shared, languages: { [options.language]: part } } : { ...shared, ...part };
 }
 
 /**
@@ -568,6 +692,32 @@ export function defineSite(def: SiteDef): Site {
   const sectionMaps = new Map<string, ColorMap>([...sections.values()].map((s) => [s.type, mapOf(`sections.${s.type}`, s.colors)]));
   const screenMaps = new Map<string, ColorMap>([...screens.values()].map((s) => [s.type, mapOf(`screens.${s.type}`, s.colors)]));
 
+  // Wersje językowe: lista języków i język tego opisu.
+  const languages: LanguageDef[] = [];
+  const languageCodes = new Set<string>();
+  if (def.languages !== undefined) {
+    if (!Array.isArray(def.languages) || !def.languages.length) problems.push('languages: podaj listę języków [{ code, label, path }] albo pomiń');
+    else {
+      for (const item of def.languages) {
+        const at = `languages.${item?.code}`;
+        if (!item || typeof item !== 'object' || !LANGUAGE_CODE.test(String(item.code || ''))) {
+          problems.push(`${at}: code ma być kodem języka małymi literami, np. pl, en, pt-br`);
+          continue;
+        }
+        if (languageCodes.has(item.code)) problems.push(`${at}: język jest podany dwa razy`);
+        if (!item.label || typeof item.label !== 'string') problems.push(`${at}: podaj label (nazwę języka)`);
+        if (typeof item.path !== 'string' || !item.path.startsWith('/')) problems.push(`${at}: path (strona główna w tym języku) ma zaczynać się od /`);
+        languageCodes.add(item.code);
+        languages.push({ code: item.code, label: String(item.label || item.code), path: String(item.path || '/') });
+      }
+    }
+    if (!def.language) problems.push('language: podaj język tego opisu (jeden z languages)');
+    else if (!languageCodes.has(def.language)) problems.push(`language: nie ma języka „${def.language}” w languages`);
+  } else if (def.language !== undefined) {
+    problems.push('language: język ma sens tylko razem z languages');
+  }
+  const language = languages.length && def.language && languageCodes.has(def.language) ? def.language : null;
+
   const pages = new Map<string, PageDef>();
   const paths = new Set<string>();
   for (const page of def.pages || []) {
@@ -588,6 +738,24 @@ export function defineSite(def: SiteDef): Site {
       if (!sections.has(section?.type)) problems.push(`${at}: nie ma sekcji „${section?.type}”`);
     }
     if (page.path?.includes('/:') && !page.previewPath) problems.push(`${at}: adres z :fragmentem potrzebuje previewPath do podglądu`);
+    if (page.meta !== undefined) {
+      if (!page.meta || typeof page.meta !== 'object' || Array.isArray(page.meta)) problems.push(`${at}.meta: podaj { title, description }`);
+      else if (def.settings === false) problems.push(`${at}.meta: strona z settings: false sama pilnuje tytułów — usuń meta`);
+      else {
+        for (const key of ['title', 'description'] as const) {
+          if (page.meta[key] !== undefined && typeof page.meta[key] !== 'string') problems.push(`${at}.meta.${key}: podaj tekst`);
+        }
+      }
+    }
+    if (page.alternates !== undefined) {
+      if (!page.alternates || typeof page.alternates !== 'object' || Array.isArray(page.alternates)) problems.push(`${at}.alternates: podaj { kodJęzyka: '/adres' }`);
+      else {
+        for (const [code, path] of Object.entries(page.alternates)) {
+          if (!languageCodes.has(code)) problems.push(`${at}.alternates.${code}: nie ma takiego języka w languages`);
+          if (typeof path !== 'string' || !path.startsWith('/')) problems.push(`${at}.alternates.${code}: adres ma zaczynać się od /`);
+        }
+      }
+    }
     pages.set(page.id, page);
   }
   if (!pages.size) problems.push('pages: podaj co najmniej jedną stronę');
@@ -675,6 +843,14 @@ export function defineSite(def: SiteDef): Site {
     ...(element.role && element.roleFields && Object.keys(element.roleFields).length ? { roleFields: { ...element.roleFields } } : {}),
   });
 
+  // Tytuł i opis podstrony: zapisane w SMTailor, a bez nich wartości na start z opisu strony.
+  const metaLine = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const pageMeta = (page: PageDef, stored: unknown) => {
+    const saved = stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
+    const pick = (key: 'title' | 'description', max: number) => (typeof saved[key] === 'string' ? metaLine(saved[key], max) : metaLine(page.meta?.[key], max));
+    return { title: pick('title', 160), description: pick('description', 320) };
+  };
+
   const site: Site = {
     name: def.name,
     def,
@@ -687,20 +863,25 @@ export function defineSite(def: SiteDef): Site {
       return patterns.find(({ pattern }) => pattern.test(clean))?.page;
     },
     resolve(content) {
-      const raw = content && typeof content === 'object' ? content : {};
+      const whole = content && typeof content === 'object' ? content : {};
+      // Strona z wersjami językowymi: strony i ekrany tego języka; wygląd i ustawienia są wspólne.
+      const raw: LanguageContent = language ? languageContent(whole, language) : whole;
       const out: ResolvedContent = {
-        theme: sanitizeValues(themeFields, raw.theme),
+        theme: sanitizeValues(themeFields, whole.theme),
         pages: {},
         screens: {},
         screenStyles: {},
-        settings: settingsFields ? sanitizeValues(settingsFields, raw.settings) : {},
+        settings: settingsFields ? sanitizeValues(settingsFields, whole.settings) : {},
         screenVariants: {},
+        pageMeta: {},
       };
       const rawScreens: Record<string, unknown> = raw.screens && typeof raw.screens === 'object' ? raw.screens : {};
       const rawStyles: Record<string, unknown> = raw.screenStyles && typeof raw.screenStyles === 'object' ? raw.screenStyles : {};
       const rawVariants: Record<string, unknown> = raw.screenVariants && typeof raw.screenVariants === 'object' ? raw.screenVariants : {};
+      const rawMeta: Record<string, unknown> = raw.pageMeta && typeof raw.pageMeta === 'object' ? raw.pageMeta : {};
       for (const page of pages.values()) {
         if (page.sections) out.pages[page.id] = { sections: resolveSections(page, raw.pages?.[page.id]?.sections) };
+        if (settingsFields) out.pageMeta[page.id] = pageMeta(page, rawMeta[page.id]);
       }
       for (const screen of screens.values()) {
         // Ekran bez własnej zapisanej treści bierze ją spod dawnej nazwy (`from`); kolory też, gdy nie ma własnych.
@@ -747,6 +928,15 @@ export function defineSite(def: SiteDef): Site {
         if (value) out[role] = value;
       }
       return out;
+    },
+    language,
+    languages,
+    pageHead(content, pageId, pageTitle) {
+      const base = site.head(content?.settings, pageTitle);
+      const meta = pageId ? content?.pageMeta?.[pageId] : undefined;
+      if (!meta) return base;
+      const direct = typeof pageTitle === 'string' && pageTitle.trim() !== '';
+      return { title: direct ? base.title : meta.title || base.title, description: meta.description || base.description, icon: base.icon };
     },
     head(settings, pageTitle) {
       const values = settingsFields ? sanitizeValues(settingsFields, settings) : {};
@@ -795,7 +985,10 @@ export function defineSite(def: SiteDef): Site {
           kind: page.screen ? ('screen' as const) : ('sections' as const),
           ...(page.screen ? { screen: page.screen } : { sections: defaultSections(page) }),
           previewPath: page.previewPath || page.path,
+          ...(settingsFields ? { meta: pageMeta(page, undefined) } : {}),
+          ...(page.alternates && Object.keys(page.alternates).length ? { alternates: { ...page.alternates } } : {}),
         })),
+        ...(language ? { language, languages: languages.map((item) => ({ ...item })) } : {}),
         ...(blocks
           ? { blocks: { name: blocks.name, version: blocks.version, types: Object.entries(blocks.types).map(([type, block]) => ({ type, role: block.role })) } }
           : {}),

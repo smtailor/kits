@@ -1,6 +1,6 @@
 export { field, safeHref, safeImageUrl, safeColor, sanitizeValue, sanitizeValues, defaultValues, fieldsJson } from './fields.js';
 export type { FieldDef, FieldMap, FieldJson, ImageValue, LinkValue, ListFieldDef, SimpleFieldDef } from './fields.js';
-export { defineSection, defineScreen, defineTheme, defineSite, siteSettingsFields, SiteDefinitionError, SECTION_ROLES } from './define.js';
+export { defineSection, defineScreen, defineTheme, defineSite, siteSettingsFields, languageContent, sliceContent, SiteDefinitionError, SECTION_ROLES, LANGUAGE_CONTENT_KEYS } from './define.js';
 export type {
   Site,
   SiteDef,
@@ -9,6 +9,9 @@ export type {
   ScreenDef,
   ThemeDef,
   PageDef,
+  PageMetaDef,
+  LanguageDef,
+  LanguageContent,
   PageSectionDef,
   SectionInstance,
   SectionStyle,

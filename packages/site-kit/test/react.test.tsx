@@ -239,3 +239,100 @@ test('nieznany ekran i strona bez sekcji to błąd programisty', () => {
   assert.throws(() => renderToStaticMarkup(<SiteProvider site={site}><Bad /></SiteProvider>), /Nie ma ekranu „brak”/);
   assert.throws(() => renderToStaticMarkup(<SiteProvider site={site}><Sections page="login" /></SiteProvider>), /nie ma sekcji/);
 });
+
+// ── 0.9: treść z serwera (Next.js) i strona, która sama wpisuje nagłówek dokumentu ──────────────────────────
+
+test('initialContent: strona od razu rysuje treść z serwera, bez fallbacku i bez pamięci przeglądarki', () => {
+  resetPreviewFlag(false);
+  const content = { pages: { start: { sections: [{ id: 'hero-1', type: 'hero', data: { title: 'Z serwera' } }] } } };
+  const html = renderToStaticMarkup(
+    <SiteProvider site={site} contentUrl="https://api.example.com/smtailor/site" initialContent={content} fallback={<span>Ładowanie</span>}>
+      <Sections page="start" />
+    </SiteProvider>,
+  );
+  assert.match(html, /<h1 data-preview="false">Z serwera<\/h1>/);
+  // null = „serwer nie ma treści”: wartości domyślne od razu, też bez fallbacku.
+  const empty = renderToStaticMarkup(
+    <SiteProvider site={site} contentUrl="https://api.example.com/smtailor/site" initialContent={null} fallback={<span>Ładowanie</span>}>
+      <Sections page="start" />
+    </SiteProvider>,
+  );
+  assert.match(empty, /<h1 data-preview="false">Domyślny<\/h1>/);
+});
+
+test('initialContent w podglądzie: pierwsze rysowanie jak na serwerze (bez oznaczeń edytora)', () => {
+  // W ramce edytora serwer i tak narysował stronę bez oznaczeń — przeglądarka musi zacząć od tego samego HTML.
+  resetPreviewFlag(true);
+  const html = renderToStaticMarkup(
+    <SiteProvider site={site} initialContent={null}>
+      <Sections page="start" />
+    </SiteProvider>,
+  );
+  assert.doesNotMatch(html, /data-smtailor-area/);
+  assert.match(html, /<h1 data-preview="false">Domyślny<\/h1>/);
+  resetPreviewFlag(false);
+});
+
+test('strona z wersjami językowymi rysuje treść swojego języka', () => {
+  resetPreviewFlag(false);
+  const languages = [
+    { code: 'pl', label: 'Polski', path: '/pl' },
+    { code: 'en', label: 'English', path: '/en' },
+  ];
+  const make = (language: string) =>
+    defineSite({ name: 'Języki', languages, language, sections: [Hero], pages: [{ id: 'start', path: `/${language}`, title: 'Start', sections: [{ type: 'hero', data: { title: `Start ${language}` } }] }] });
+  const content = { languages: { en: { pages: { start: { sections: [{ id: 'hero-1', type: 'hero', data: { title: 'Edited' } }] } } } } };
+  const draw = (language: string) =>
+    renderToStaticMarkup(
+      <SiteProvider site={make(language)} initialContent={content}>
+        <Sections page="start" />
+      </SiteProvider>,
+    );
+  assert.match(draw('en'), />Edited</);
+  assert.match(draw('pl'), />Start pl</);
+});
+
+test('StaticSections: te same sekcje bez SiteProvider (komponenty serwera), ukryte pominięte', async () => {
+  const { StaticSections } = await import('../src/static.js');
+  const Promo = defineSection({
+    type: 'promo',
+    label: 'Promocja',
+    fields: { title: field.text('Tytuł', { default: 'Promocja' }) },
+    // Sekcja bierze tekst ekranu z `content`, bez useScreen.
+    render: ({ data, content, preview }) => <h2 data-preview={String(preview)}>{data.title} / {content.screens.login.title}</h2>,
+  });
+  const themed = defineSite({
+    name: 'Statyczna',
+    theme: { fields: { bg: field.color('Tło', { default: '#ffffff' }) }, css: (v) => ({ '--bg': v.bg }), sectionColors: { background: 'bg' } },
+    sections: [Hero, Promo],
+    screens: [login],
+    pages: [{ id: 'start', path: '/', title: 'Start', sections: [{ type: 'hero' }, { type: 'promo' }] }],
+  });
+  const content = themed.resolve({
+    pages: {
+      start: {
+        sections: [
+          { id: 'promo-1', type: 'promo', data: { title: 'Zima' }, style: { colors: { background: '#101010' } } },
+          { id: 'hero-1', type: 'hero', data: { title: 'Ukryty' }, hidden: true },
+          { id: 'hero-2', type: 'hero', data: { title: 'Widoczny' } },
+        ],
+      },
+    },
+    screens: { login: { title: 'Wejdź' } },
+  });
+  const html = renderToStaticMarkup(<StaticSections site={themed} content={content} page="start" />);
+  assert.equal(
+    html,
+    '<div class="smtailor-section" data-section-type="promo" data-smtailor-colors="background" style="--bg:#101010;background-color:#101010"><h2 data-preview="false">Zima / Wejdź</h2></div>'
+      + '<div class="smtailor-section" data-section-type="hero"><h1 data-preview="false">Widoczny</h1></div>',
+  );
+  // Ten sam HTML daje `Sections` w SiteProvider poza podglądem.
+  resetPreviewFlag(false);
+  const live = renderToStaticMarkup(
+    <SiteProvider site={themed} initialContent={{ pages: { start: { sections: content.pages.start.sections } }, screens: { login: { title: 'Wejdź' } } }}>
+      <Sections page="start" />
+    </SiteProvider>,
+  );
+  assert.equal(live, html);
+  assert.throws(() => renderToStaticMarkup(<StaticSections site={themed} content={content} page="brak" />), /nie ma sekcji/);
+});

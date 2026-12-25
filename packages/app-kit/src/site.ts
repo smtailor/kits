@@ -12,8 +12,9 @@ export interface SiteOptions {
 }
 
 const DOC_ID = 'site';
-const MAX_BYTES = 512 * 1024;
-const MAX_DEPTH = 12;
+// Strona z wersjami językowymi trzyma treść każdego języka osobno (`languages.<kod>`), stąd zapas rozmiaru i głębokości.
+const MAX_BYTES = 2 * 1024 * 1024;
+const MAX_DEPTH = 16;
 const MAX_ARRAY = 200;
 const MAX_STRING = 20000;
 const KEY = /^[A-Za-z0-9_-]{1,60}$/;

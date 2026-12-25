@@ -105,9 +105,12 @@ test('granice treści strony', async () => {
   assert.throws(() => checkSiteContent({ a: Array.from({ length: 201 }, () => 1) }), /Za długa lista/);
   let deep: any = {};
   const root = deep;
-  for (let i = 0; i < 14; i++) deep = deep.a = {};
+  for (let i = 0; i < 18; i++) deep = deep.a = {};
   assert.throws(() => checkSiteContent(root), /zagnieżdżona/);
-  const big = { pages: Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`p${i}`, { t: 'x'.repeat(10000) }])) };
+  const big = { pages: Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`p${i}`, { t: 'x'.repeat(10000) }])) };
+  // Treść strony w kilku językach (ok. 1 MB) mieści się w granicy.
+  const languages = { languages: Object.fromEntries(['pl', 'en', 'de', 'pt-br'].map((code) => [code, { pages: Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`p${i}`, { sections: [{ id: 's', type: 't', data: { items: [{ link: { label: 'x'.repeat(10000), href: '/' } }] } }] }])) }])) };
+  assert.doesNotThrow(() => checkSiteContent(languages));
   assert.throws(() => checkSiteContent(big), /za duża/);
   const res = await api.request('PUT', '/smtailor/admin/_site/draft', { content: { bad: { 'x y': 1 } }, revision: 0 }, asEdit);
   assert.equal(res.status, 400);

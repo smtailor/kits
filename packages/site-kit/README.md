@@ -125,6 +125,97 @@ export const site = defineSite({
 - Tytuł, opis i ikona są wpisywane w przeglądarce. Wyszukiwarki, które uruchamiają skrypty (Google), je widzą;
   podglądy odnośników w komunikatorach czytają sam `index.html`.
 
+### Tytuł i opis podstrony (0.9)
+
+Podstrona może mieć własny tytuł i opis w wyszukiwarce. Programista podaje wartości na start, a właściciel zmienia
+je w SMTailor („Ustawienia strony” → „Ta podstrona w wyszukiwarce”):
+
+```js
+pages: [
+  { id: 'oferta', path: '/oferta', title: 'Oferta', sections: [...], meta: { title: 'Oferta — komputery do gier', description: 'Zestawy składane na zamówienie.' } },
+]
+```
+
+`SiteProvider` wpisuje je do dokumentu (podaj mu `location`, żeby wiedział, która podstrona jest otwarta). Pusty tytuł
+podstrony — zostaje tytuł strony. Tytuł podany wprost przez `usePageTitle` (np. nazwa produktu) wygrywa z tytułem
+podstrony. Na serwerze to samo zwraca `site.pageHead(content, 'oferta')` → `{ title, description, icon }`.
+
+## Wersje językowe (0.9)
+
+Strona w kilku językach ma **osobny opis dla każdego języka**: te same sekcje i ekrany, a strony z adresami
+i treścią na start w tym języku.
+
+```js
+const LANGUAGES = [
+  { code: 'pl', label: 'Polski', path: '/pl' },   // path — strona główna w tym języku
+  { code: 'en', label: 'English', path: '/en' },
+];
+
+export const siteFor = (language, texts) =>
+  defineSite({
+    name: 'Moja strona',
+    languages: LANGUAGES,
+    language,
+    sections: [hero, text],
+    screens: [menu],
+    pages: [
+      {
+        id: 'home',                       // to samo id w każdym języku
+        path: `/${language}`,
+        title: texts.homeTitle,
+        sections: [{ type: 'hero', data: { title: texts.heroTitle } }],   // treść na start w tym języku
+        alternates: { pl: '/pl', en: '/en' },                              // ta podstrona w innych językach
+      },
+    ],
+  });
+```
+
+- Treść z SMTailor jest zapisana osobno dla każdego języka (`languages.<kod>` w treści), a **wygląd i ustawienia
+  strony są wspólne**. Strony albo ekranu, którego właściciel nie zmienił, nie ma w zapisanej treści — pokazuje
+  się treść na start z kodu.
+- Edytor SMTailor pokazuje wybór języka i po zmianie otwiera tę samą podstronę w wybranym języku
+  (`alternates`, a bez niego `path` języka). Strona w nowym języku zgłasza się edytorowi ze swoim opisem.
+- W przeglądarce ładuj tylko teksty bieżącego języka (np. `import()` pliku z tekstami), nie wszystkich.
+
+## Strona rysowana na serwerze (0.9)
+
+Dla stron, którym zależy na wyszukiwarkach i szybkości (landing, sklep), są dwie drogi.
+
+**1. Odwiedzający dostają HTML z serwera bez dodatkowego JavaScriptu** — `StaticSections` z `@smtailor/site-kit/static`.
+Moduł nie ma hooków ani kontekstu, więc działa w komponentach serwera (Next.js):
+
+```jsx
+import { StaticSections } from '@smtailor/site-kit/static';
+
+export default async function Page() {
+  const content = site.resolve(await publishedContent());   // GET /smtailor/site, z pamięcią podręczną serwera
+  return <StaticSections site={site} content={content} page="home" />;
+}
+
+export async function generateMetadata() {
+  const head = site.pageHead(site.resolve(await publishedContent()), 'home');
+  return { title: head.title, description: head.description };
+}
+```
+
+Komponent sekcji dostaje `content` (całą treść), więc teksty ekranów bierze z `content.screens.menu` zamiast
+z `useScreen` — wtedy ten sam komponent działa na serwerze i w podglądzie. `SiteProvider` i `Sections` ładuj
+tylko w podglądzie edytora (`?smtailor-preview` w ramce), np. przez `import()` po sprawdzeniu `isPreview()`.
+
+**2. Cała strona w React, a serwer daje pierwszą treść** — `SiteProvider` z `initialContent`:
+
+```jsx
+<SiteProvider site={site} initialContent={sliceContent(content, { language: 'pl', pages: ['home'] })} head={false}>
+  <Sections page="home" />
+</SiteProvider>
+```
+
+- `initialContent` — opublikowana treść pobrana na serwerze (`null` = treść z kodu). Strona rysuje ją od razu,
+  także w HTML z serwera; w podglądzie edytora zaczyna od tego samego HTML i dopiero potem włącza zaznaczanie.
+- `sliceContent(content, { language, pages, screens })` — wycinek dla jednej podstrony, żeby HTML nie niósł
+  treści wszystkich podstron i języków.
+- `head={false}` — tytuł, opis i ikonę wpisuje serwer (`site.pageHead`), `SiteProvider` nie rusza nagłówka.
+
 ### Kolory sekcji
 
 Jak w edytorze stron SMTailor, pojedyncza sekcja może mieć własne kolory. Wygląd mówi, które pola kolorów sekcja

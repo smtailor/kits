@@ -62,7 +62,8 @@ export function buildRouter(kit: Kit): Router {
     }
     next();
   });
-  router.use(express.json({ limit: '1mb' }));
+  // Szkic strony z wersjami językowymi bywa większy niż 1 MB (granica treści: 2 MB, sprawdza ją `checkSiteContent`).
+  router.use(express.json({ limit: '3mb' }));
 
   const actorOf = async (req: Request): Promise<Actor> => {
     const custom = internals.options.authenticate ? await internals.options.authenticate(req) : null;
