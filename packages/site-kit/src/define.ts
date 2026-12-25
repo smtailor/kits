@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { checkFields, defaultValues, fieldsJson, safeColor, sanitizeValues, type FieldJson, type FieldMap } from './fields.js';
+import { checkFields, defaultValues, field, fieldsJson, safeColor, sanitizeValues, type FieldJson, type FieldMap } from './fields.js';
 import { COLOR_ROLES, DEFAULT_PREVIEW_ORIGINS, KIT_VERSION, SITE_CONTRACT, type ColorRole } from './protocol.js';
 
 const TYPE_NAME = /^[a-z][a-z0-9-]{0,59}$/;
@@ -95,8 +95,30 @@ export interface PageDef {
   previewPath?: string;
 }
 
+/** Wartości na start dla ustawień strony (SMTailor: „Ustawienia strony”). */
+export interface SiteSettingsDef {
+  /** Tytuł w karcie przeglądarki. Domyślnie nazwa strony (`name`). */
+  title?: string;
+  /** Opis dla wyszukiwarek. */
+  description?: string;
+}
+
+/** To, co strona wpisuje do nagłówka dokumentu: tytuł karty, opis i ikona. */
+export interface SiteHead {
+  title: string;
+  description: string;
+  /** Adres ikony z ustawień strony; pusty — zostaje ikona wbudowana w aplikację. */
+  icon: string;
+}
+
 export interface SiteDef {
   name: string;
+  /**
+   * Ustawienia strony — te same w każdej aplikacji: tytuł, opis i ikona w karcie przeglądarki. Właściciel
+   * zmienia je w SMTailor („Ustawienia strony”), a `SiteProvider` wpisuje do dokumentu. Tu można podać
+   * wartości na start; `false` — aplikacja sama pilnuje tytułu i ikony (blok znika z SMTailor).
+   */
+  settings?: false | SiteSettingsDef;
   theme?: ThemeDef;
   sections?: SectionDef<any>[];
   screens?: ScreenDef[];
@@ -130,6 +152,8 @@ export interface SiteContent {
   screens?: Record<string, Values>;
   /** Własne kolory ekranów (rodzaj ekranu → wygląd). */
   screenStyles?: Record<string, SectionStyle>;
+  /** Ustawienia strony: tytuł, opis, ikona (pola z `manifest.settings`). */
+  settings?: Values;
 }
 
 /** Treść połączona z definicjami: każde pole ma wartość, nieznane sekcje i pola są pominięte. */
@@ -139,6 +163,8 @@ export interface ResolvedContent {
   screens: Record<string, Values>;
   /** Tylko ekrany z własnymi kolorami. */
   screenStyles: Record<string, SectionStyle>;
+  /** Ustawienia strony (puste, gdy strona ma `settings: false`). */
+  settings: Values;
 }
 
 export interface SiteManifest {
@@ -147,6 +173,8 @@ export interface SiteManifest {
   name: string;
   /** `sectionColors`: role kolorów sekcji → pole wyglądu (tylko gdy strona pozwala na kolory sekcji). */
   theme: { fields: FieldJson[]; defaults: Values; sectionColors?: Partial<Record<ColorRole, string>> };
+  /** Ustawienia strony (0.7): pola do edycji w SMTailor. Brak — strona ich nie obsługuje (starsza biblioteka albo `settings: false`). */
+  settings?: { fields: FieldJson[]; defaults: Values };
   /**
    * `colors`: czy sekcja albo ekran może mieć własne kolory; `colorFields`: role, które w tym elemencie zmieniają
    * inne pola wyglądu niż `theme.sectionColors` (gdy element ma własną mapę).
@@ -163,6 +191,20 @@ export class SiteDefinitionError extends Error {
     this.name = 'SiteDefinitionError';
     this.problems = problems;
   }
+}
+
+/**
+ * Pola ustawień strony — stałe, te same w każdej aplikacji (programista podaje najwyżej wartości na start).
+ * Dzięki temu SMTailor pokazuje „Ustawienia strony” aplikacji tak samo jak zwykłej strony.
+ */
+export function siteSettingsFields(def: Pick<SiteDef, 'name' | 'settings'>): FieldMap {
+  const own = def.settings && typeof def.settings === 'object' ? def.settings : {};
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
+  return {
+    title: field.text('Tytuł strony', { default: text(own.title) || text(def.name), help: 'Nazwa w karcie przeglądarki i w wynikach wyszukiwania.' }),
+    description: field.textarea('Opis strony', { default: text(own.description), help: 'Jedno lub dwa zdania dla wyszukiwarek (do ok. 160 znaków).' }),
+    favicon: field.image('Ikona strony (w karcie przeglądarki)', { help: 'Kwadratowy obrazek, np. logo. Bez niego strona pokazuje ikonę wbudowaną w aplikację.' }),
+  };
 }
 
 /** Sekcja strony: pola do edycji w SMTailor i komponent, który ją rysuje. */
@@ -208,6 +250,8 @@ export interface Site {
   sectionCss(theme: Values, style?: SectionStyle, type?: string): { vars: Record<string, string>; colors: Partial<Record<ColorRole, string>> };
   /** To samo dla ekranu aplikacji (kolory z `screenStyles`). */
   screenCss(theme: Values, type: string, style?: SectionStyle): { vars: Record<string, string>; colors: Partial<Record<ColorRole, string>> };
+  /** Tytuł karty, opis i ikona z ustawień strony; `pageTitle` — tytuł bieżącej podstrony („Koszyk · Sklep”). */
+  head(settings?: Values | null, pageTitle?: string | null): SiteHead;
   /** Opis dla SMTailor: pola sekcji, ekranów i wyglądu, strony i ich sekcje na start. */
   manifest(): SiteManifest;
 }
@@ -262,6 +306,10 @@ export function defineSite(def: SiteDef): Site {
 
   const themeFields = def.theme?.fields || {};
   checkFields('theme', themeFields, problems);
+  if (def.settings !== undefined && def.settings !== false && (typeof def.settings !== 'object' || def.settings === null)) {
+    problems.push('settings: podaj { title, description } albo false');
+  }
+  const settingsFields = def.settings === false ? null : siteSettingsFields(def);
   const colorMap = (at: string, raw: unknown): ColorMap => {
     const out: ColorMap = {};
     if (!raw || typeof raw !== 'object') return out;
@@ -388,7 +436,13 @@ export function defineSite(def: SiteDef): Site {
     },
     resolve(content) {
       const raw = content && typeof content === 'object' ? content : {};
-      const out: ResolvedContent = { theme: sanitizeValues(themeFields, raw.theme), pages: {}, screens: {}, screenStyles: {} };
+      const out: ResolvedContent = {
+        theme: sanitizeValues(themeFields, raw.theme),
+        pages: {},
+        screens: {},
+        screenStyles: {},
+        settings: settingsFields ? sanitizeValues(settingsFields, raw.settings) : {},
+      };
       for (const page of pages.values()) {
         if (page.sections) out.pages[page.id] = { sections: resolveSections(page, raw.pages?.[page.id]?.sections) };
       }
@@ -413,12 +467,21 @@ export function defineSite(def: SiteDef): Site {
     screenCss(theme, type, style) {
       return cssFor(theme, style, screenMaps.get(type) || EMPTY);
     },
+    head(settings, pageTitle) {
+      const values = settingsFields ? sanitizeValues(settingsFields, settings) : {};
+      const line = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+      const base = line(values.title, 120) || def.name;
+      const page = line(pageTitle, 120);
+      const icon = values.favicon && typeof values.favicon === 'object' ? String((values.favicon as { url?: unknown }).url || '') : '';
+      return { title: page && page !== base ? `${page} · ${base}` : base, description: line(values.description, 300), icon };
+    },
     manifest() {
       return {
         contract: SITE_CONTRACT,
         kit: { name: '@smtailor/site-kit', version: KIT_VERSION },
         name: def.name,
         theme: { fields: fieldsJson(themeFields), defaults: defaultValues(themeFields), ...(hasSectionColors ? { sectionColors: { ...sectionColors } } : {}) },
+        ...(settingsFields ? { settings: { fields: fieldsJson(settingsFields), defaults: defaultValues(settingsFields) } } : {}),
         sections: [...sections.values()].map((s) => ({
           type: s.type,
           label: s.label,

@@ -110,6 +110,33 @@ test('opis dla SMTailor', () => {
   assert.doesNotThrow(() => JSON.stringify(manifest));
 });
 
+test('ustawienia strony: stałe pola w opisie, wartości na start, nagłówek dokumentu', () => {
+  const manifest = site.manifest();
+  assert.deepEqual(manifest.settings?.fields.map((f) => [f.key, f.type]), [['title', 'text'], ['description', 'textarea'], ['favicon', 'image']]);
+  assert.deepEqual(manifest.settings?.defaults, { title: 'Test', description: '', favicon: { url: '', alt: '' } });
+  assert.deepEqual(site.resolve(null).settings, { title: 'Test', description: '', favicon: { url: '', alt: '' } });
+
+  // Bez ustawień: nazwa strony, bez opisu i bez własnej ikony (zostaje wbudowana w aplikację).
+  assert.deepEqual(site.head(null), { title: 'Test', description: '', icon: '' });
+  const settings = site.resolve({ settings: { title: '  Sklep   z komputerami ', description: 'Komputery\nz gwarancją.', favicon: { url: 'https://cdn.example.com/ikona.png', alt: '' }, obce: 1 } }).settings;
+  assert.deepEqual(Object.keys(settings), ['title', 'description', 'favicon']);
+  assert.deepEqual(site.head(settings), { title: 'Sklep z komputerami', description: 'Komputery z gwarancją.', icon: 'https://cdn.example.com/ikona.png' });
+  assert.equal(site.head(settings, ' Koszyk ').title, 'Koszyk · Sklep z komputerami');
+  assert.equal(site.head(settings, 'Sklep z komputerami').title, 'Sklep z komputerami');
+  // Wyczyszczony tytuł wraca do nazwy strony; adres ikony inny niż http(s) albo ścieżka jest odrzucany.
+  assert.equal(site.head({ title: '', favicon: { url: 'javascript:alert(1)' } }).title, 'Test');
+  assert.equal(site.head({ favicon: { url: 'javascript:alert(1)' } }).icon, '');
+
+  const own = defineSite({ name: 'Własne', settings: { title: 'Tytuł na start', description: 'Opis na start' }, screens: [login], pages: [{ id: 'login', path: '/', title: 'Logowanie', screen: 'login' }] });
+  assert.deepEqual(own.head(null), { title: 'Tytuł na start', description: 'Opis na start', icon: '' });
+
+  // settings: false — aplikacja sama pilnuje tytułu i ikony; bloku nie ma w opisie ani w treści.
+  const off = defineSite({ name: 'Bez', settings: false, screens: [login], pages: [{ id: 'login', path: '/', title: 'Logowanie', screen: 'login' }] });
+  assert.equal(off.manifest().settings, undefined);
+  assert.deepEqual(off.resolve({ settings: { title: 'X' } }).settings, {});
+  assert.throws(() => defineSite({ name: 'Zły', settings: 'tak' as any, screens: [login], pages: [{ id: 'login', path: '/', title: 'Logowanie', screen: 'login' }] }), /settings: podaj/);
+});
+
 test('strona dla adresu', () => {
   assert.equal(site.pageForPath('/')?.id, 'start');
   assert.equal(site.pageForPath('/login/')?.id, 'login');

@@ -1,6 +1,6 @@
 // Strona w przeglądarce: treść z aplikacji (opublikowana) albo z edytora SMTailor (podgląd szkicu).
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ResolvedContent, SectionInstance, Site, SiteContent, Values } from './define.js';
+import type { ResolvedContent, SectionInstance, Site, SiteContent, SiteHead, Values } from './define.js';
 import {
   PREVIEW_PARAM,
   SITE_CONTRACT,
@@ -25,6 +25,8 @@ type SiteState = {
   ready: boolean;
   /** Podgląd w edytorze: „edit” (kliknięcie zaznacza) albo „browse” (strona działa jak u klienta). */
   mode: PreviewMode;
+  /** Tytuł bieżącej podstrony do karty przeglądarki (usePageTitle). */
+  setPageTitle: (title: string | null) => void;
 };
 
 const SiteContext = createContext<SiteState | null>(null);
@@ -209,6 +211,50 @@ function startOverlay(options: {
   };
 }
 
+/**
+ * Wpisuje do dokumentu tytuł karty, opis i ikonę z ustawień strony. Zwraca funkcję, która przywraca opis i ikonę
+ * wbudowane w aplikację (tytuł zostaje — ustawi go następne wywołanie).
+ */
+export function applySiteHead(doc: Document, head: SiteHead): () => void {
+  const undo: (() => void)[] = [];
+  if (head.title && doc.title !== head.title) doc.title = head.title;
+  if (head.description) {
+    const existing = doc.head.querySelector('meta[name="description"]');
+    if (existing) {
+      const before = existing.getAttribute('content');
+      existing.setAttribute('content', head.description);
+      undo.push(() => (before === null ? existing.removeAttribute('content') : existing.setAttribute('content', before)));
+    } else {
+      const meta = doc.createElement('meta');
+      meta.setAttribute('name', 'description');
+      meta.setAttribute('content', head.description);
+      doc.head.appendChild(meta);
+      undo.push(() => meta.remove());
+    }
+  }
+  if (head.icon) {
+    // Przeglądarki nie zawsze odświeżają ikonę po zmianie adresu w istniejącym <link> — wymieniamy elementy.
+    const builtIn = Array.from(doc.head.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]'));
+    const places = builtIn.map((link) => ({ link, next: link.nextSibling }));
+    for (const link of builtIn) link.remove();
+    const added = ['icon', 'apple-touch-icon'].map((rel) => {
+      const link = doc.createElement('link');
+      link.setAttribute('rel', rel);
+      link.setAttribute('href', head.icon);
+      link.setAttribute('data-smtailor-head', '');
+      doc.head.appendChild(link);
+      return link;
+    });
+    undo.push(() => {
+      for (const link of added) link.remove();
+      for (const { link, next } of places.reverse()) doc.head.insertBefore(link, next && next.parentNode === doc.head ? next : null);
+    });
+  }
+  return () => {
+    for (const step of undo.reverse()) step();
+  };
+}
+
 export interface SiteProviderProps {
   site: Site;
   /**
@@ -245,6 +291,13 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
   });
 
   const content = useMemo(() => site.resolve(raw), [site, raw]);
+  const [pageTitle, setPageTitle] = useState<string | null>(null);
+
+  // Ustawienia strony: tytuł karty, opis i ikona. Zanim przyjdzie treść, zostaje to, co ma index.html.
+  useEffect(() => {
+    if (typeof document === 'undefined' || site.def.settings === false || !ready) return undefined;
+    return applySiteHead(document, site.head(content.settings, pageTitle));
+  }, [site, content.settings, pageTitle, ready]);
 
   // Opublikowana treść z aplikacji.
   useEffect(() => {
@@ -362,7 +415,7 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
     };
   }, [site, content.theme]);
 
-  const value = useMemo<SiteState>(() => ({ site, content, preview, ready, mode }), [site, content, preview, ready, mode]);
+  const value = useMemo<SiteState>(() => ({ site, content, preview, ready, mode, setPageTitle }), [site, content, preview, ready, mode]);
   return <SiteContext.Provider value={value}>{ready ? children : fallback}</SiteContext.Provider>;
 }
 
@@ -391,6 +444,28 @@ export function useTheme<T extends Values = Values>(): T {
 }
 
 /** Czy strona jest w podglądzie edytora SMTailor. */
+/** Ustawienia strony z SMTailor: `{ title, description, favicon: { url, alt } }` (puste przy `settings: false`). */
+export function useSiteSettings<T extends Values = Values>(): T {
+  return useSiteState().content.settings as T;
+}
+
+/**
+ * Tytuł bieżącej podstrony w karcie przeglądarki: „Koszyk · Nazwa strony”. Nazwę strony ustawia właściciel
+ * w SMTailor („Ustawienia strony”). Pusty tytuł — sama nazwa strony. Po zejściu z podstrony tytuł wraca.
+ *
+ * ```js
+ * usePageTitle(product?.name);
+ * ```
+ */
+export function usePageTitle(title?: string | null): void {
+  const { setPageTitle } = useSiteState();
+  const clean = typeof title === 'string' ? title.trim() : '';
+  useEffect(() => {
+    setPageTitle(clean || null);
+    return () => setPageTitle(null);
+  }, [clean, setPageTitle]);
+}
+
 export function usePreview(): boolean {
   return useSiteState().preview;
 }

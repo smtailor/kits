@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { defineScreen, defineSection, defineSite, field } from '../src/index.js';
-import { resetPreviewFlag, Sections, SiteProvider, useEditable, usePreview, usePreviewMode, useScreen, useTheme } from '../src/react.js';
+import { applySiteHead, resetPreviewFlag, Sections, SiteProvider, useEditable, usePageTitle, usePreview, usePreviewMode, useScreen, useSiteSettings, useTheme } from '../src/react.js';
 
 const Hero = defineSection({
   type: 'hero',
@@ -129,6 +129,105 @@ test('useEditable: kolory ekranu na elemencie, także poza podglądem', () => {
     delete (globalThis as any).localStorage;
     resetPreviewFlag(null);
   }
+});
+
+// Najmniejszy dokument, jakiego potrzebuje applySiteHead (testy biegną bez przeglądarki).
+function fakeDocument(initial: { tag: string; attrs: Record<string, string> }[]) {
+  type Node = { tag: string; attrs: Record<string, string>; parentNode: unknown; nextSibling: Node | null; getAttribute(n: string): string | null; setAttribute(n: string, v: string): void; removeAttribute(n: string): void; remove(): void };
+  const children: Node[] = [];
+  const link = () => children.forEach((node, index) => (node.nextSibling = children[index + 1] || null));
+  const head = {
+    children,
+    appendChild(node: Node) {
+      node.remove();
+      children.push(node);
+      node.parentNode = head;
+      link();
+    },
+    insertBefore(node: Node, before: Node | null) {
+      node.remove();
+      const at = before ? children.indexOf(before) : -1;
+      if (at < 0) children.push(node);
+      else children.splice(at, 0, node);
+      node.parentNode = head;
+      link();
+    },
+    querySelector: (selector: string) => head.querySelectorAll(selector)[0] || null,
+    querySelectorAll(selector: string) {
+      if (selector.startsWith('meta')) return children.filter((n) => n.tag === 'meta' && n.attrs.name === 'description');
+      return children.filter((n) => n.tag === 'link' && (n.attrs.rel === 'apple-touch-icon' || String(n.attrs.rel || '').split(' ').includes('icon')));
+    },
+  };
+  const createElement = (tag: string): Node => {
+    const node: Node = {
+      tag,
+      attrs: {},
+      parentNode: null,
+      nextSibling: null,
+      getAttribute: (n) => (n in node.attrs ? node.attrs[n] : null),
+      setAttribute: (n, v) => void (node.attrs[n] = v),
+      removeAttribute: (n) => void delete node.attrs[n],
+      remove() {
+        const at = children.indexOf(node);
+        if (at >= 0) children.splice(at, 1);
+        node.parentNode = null;
+        link();
+      },
+    };
+    return node;
+  };
+  for (const item of initial) {
+    const node = createElement(item.tag);
+    Object.assign(node.attrs, item.attrs);
+    head.appendChild(node);
+  }
+  const doc = { title: 'Z index.html', head, createElement };
+  const view = () => children.map((n) => `${n.tag}:${n.attrs.rel || n.attrs.name}=${n.attrs.href || n.attrs.content}`);
+  return { doc: doc as unknown as Document, view, title: () => doc.title };
+}
+
+test('ustawienia strony w dokumencie: tytuł, opis, ikona; po wycofaniu wraca to, co wbudowane', () => {
+  const builtIn: { tag: string; attrs: Record<string, string> }[] = [
+    { tag: 'meta', attrs: { name: 'description', content: 'Opis z kodu' } },
+    { tag: 'link', attrs: { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' } },
+    { tag: 'link', attrs: { rel: 'stylesheet', href: '/a.css' } },
+  ];
+  const page = fakeDocument(builtIn);
+  const before = page.view();
+  const undo = applySiteHead(page.doc, { title: 'Koszyk · Sklep', description: 'Opis właściciela', icon: 'https://cdn.example.com/ikona.png' });
+  assert.equal(page.title(), 'Koszyk · Sklep');
+  assert.deepEqual(page.view(), [
+    'meta:description=Opis właściciela',
+    'link:stylesheet=/a.css',
+    'link:icon=https://cdn.example.com/ikona.png',
+    'link:apple-touch-icon=https://cdn.example.com/ikona.png',
+  ]);
+  undo();
+  assert.deepEqual(page.view(), before);
+
+  // Bez opisu i ikony w ustawieniach nic z wbudowanych rzeczy się nie zmienia; brakujący opis jest dopisywany.
+  const plain = fakeDocument(builtIn);
+  applySiteHead(plain.doc, { title: 'Sklep', description: '', icon: '' })();
+  assert.deepEqual(plain.view(), before);
+  const empty = fakeDocument([]);
+  const undoEmpty = applySiteHead(empty.doc, { title: 'Sklep', description: 'Opis', icon: '' });
+  assert.deepEqual(empty.view(), ['meta:description=Opis']);
+  undoEmpty();
+  assert.deepEqual(empty.view(), []);
+});
+
+test('useSiteSettings i usePageTitle działają wewnątrz SiteProvider', () => {
+  resetPreviewFlag(false);
+  function Title() {
+    usePageTitle('Koszyk');
+    return <p>{useSiteSettings<{ title: string }>().title}</p>;
+  }
+  const html = renderToStaticMarkup(
+    <SiteProvider site={site}>
+      <Title />
+    </SiteProvider>,
+  );
+  assert.equal(html, '<p>Render</p>');
 });
 
 test('nieznany ekran i strona bez sekcji to błąd programisty', () => {

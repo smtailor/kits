@@ -104,6 +104,27 @@ function Login() {
   ```
 - `usePreviewMode()` — `'edit'` (kliknięcie zaznacza w edytorze) albo `'browse'` (podgląd jak u klienta, odnośniki działają).
 
+### Ustawienia strony
+
+Każda strona ma te same ustawienia, które właściciel zmienia w SMTailor („Ustawienia strony”): **tytuł** i **opis** strony
+oraz **ikonę w karcie przeglądarki**. Programista niczego nie definiuje — `SiteProvider` sam wpisuje je do dokumentu
+(`<title>`, `<meta name="description">`, `<link rel="icon">`). Dopóki właściciel nie ustawi ikony, zostaje ta z `index.html`.
+
+```js
+export const site = defineSite({
+  name: 'Sklep',
+  settings: { title: 'Sklep z komputerami', description: 'Komputery składane na zamówienie.' }, // wartości na start (opcjonalnie)
+  …
+});
+```
+
+- `usePageTitle('Koszyk')` — tytuł bieżącej podstrony: karta pokazuje „Koszyk · Sklep z komputerami”. Zamiast
+  `document.title = …` w kodzie: nazwa strony po kropce zawsze jest tą z SMTailor.
+- `useSiteSettings()` — `{ title, description, favicon: { url, alt } }`, gdy strona chce pokazać je sama.
+- `settings: false` — aplikacja sama pilnuje tytułu i ikony; blok znika z SMTailor.
+- Tytuł, opis i ikona są wpisywane w przeglądarce. Wyszukiwarki, które uruchamiają skrypty (Google), je widzą;
+  podglądy odnośników w komunikatorach czytają sam `index.html`.
+
 ### Kolory sekcji
 
 Jak w edytorze stron SMTailor, pojedyncza sekcja może mieć własne kolory. Wygląd mówi, które pola kolorów sekcja
