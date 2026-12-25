@@ -107,6 +107,8 @@ const api = {
   up: true,
   records: true,
   hits: 0,
+  /** Opóźnienie odpowiedzi z treścią (ms): treść jest odczytana od razu, a wysłana później. */
+  delay: 0,
 };
 const apiServer: Server = createServer((req, res) => {
   api.hits += 1;
@@ -116,7 +118,8 @@ const apiServer: Server = createServer((req, res) => {
   }
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/smtailor/site') {
-    return res.end(
+    const reply = (body: string) => (api.delay ? void setTimeout(() => res.end(body), api.delay) : void res.end(body));
+    return reply(
       JSON.stringify({
         contract: 'smtailor.site/1',
         version: api.version,
@@ -374,4 +377,29 @@ test('starsze API bez rekordów podstron i bez adresu głównego: zmienna SITE_U
   assert.equal((await (await old.get('/sitemap.xml')).text()).match(/<url>/g)?.length, 2);
   api.records = true;
   api.origin = before;
+});
+
+test('publikacja w trakcie pobierania treści: strona nie zostaje przy starszej wersji', async () => {
+  const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const racer = await start({ contentTtlMs: 30 });
+  await sleep(60);
+  // Treść przestała być świeża: wejście na stronę zaczyna pobieranie w tle, a API odpowiada powoli starą wersją.
+  api.delay = 200;
+  await racer.get('/');
+  await sleep(40);
+  api.delay = 0;
+  api.version += 1;
+  api.heroTitle = 'Wersja po wyścigu';
+  const refreshed = await (await racer.get('/__smtailor/refresh', { method: 'POST' })).json();
+  assert.equal(refreshed.version, api.version);
+  await sleep(250);
+  assert.match(await (await racer.get('/')).text(), /<h1>Wersja po wyścigu<\/h1>/);
+  // Dwie publikacje jedna po drugiej: druga prośba też kończy się nową treścią (najwyżej jedno pobranie na sekundę).
+  api.version += 1;
+  api.heroTitle = 'Druga z rzędu';
+  const hits = api.hits;
+  const again = await (await racer.get('/__smtailor/refresh', { method: 'POST' })).json();
+  assert.equal(again.version, api.version);
+  assert.match(await (await racer.get('/')).text(), /<h1>Druga z rzędu<\/h1>/);
+  assert.ok(api.hits - hits <= 2, 'jedno pobranie treści i rekordów');
 });

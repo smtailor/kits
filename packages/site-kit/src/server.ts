@@ -187,17 +187,57 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
     return published;
   }
 
+  // Nowe pobranie zawsze zaczyna się po trwającym: odpowiedź, o którą zapytano przed publikacją, nie może jej przykryć.
+  function reload(): Promise<Published> {
+    const previous = loading;
+    const next: Promise<Published> = (previous ? previous.then(load, load) : load()).finally(() => {
+      if (loading === next) loading = null;
+    });
+    loading = next;
+    return next;
+  }
+
   function current(force = false): Promise<Published> {
     if (!apiUrl) return Promise.resolve(published);
-    const fresh = Date.now() - loadedAt < ttl;
-    if (!force && fresh) return Promise.resolve(published);
-    if (!loading) {
-      loading = load().finally(() => {
-        loading = null;
+    if (force) return reload();
+    if (Date.now() - loadedAt < ttl) return Promise.resolve(published);
+    const pending = loading || reload();
+    // Pierwsze wczytanie czeka na API; później odświeżanie idzie w tle.
+    return loadedAt === 0 ? pending : Promise.resolve(published);
+  }
+
+  // Odświeżenie po publikacji. Adres jest otwarty (woła go API aplikacji), więc najwyżej jedno pobranie na sekundę;
+  // prośba, która przyszła w trakcie pobierania, dostaje następne — nigdy wynik sprzed swojej publikacji.
+  let refreshing: Promise<Published> | null = null;
+  let refreshQueued: Promise<Published> | null = null;
+  let refreshedAt = 0;
+  function refreshNow(): Promise<Published> {
+    if (refreshQueued) return refreshQueued;
+    const run = () => {
+      const started: Promise<Published> = (async () => {
+        const wait = refreshedAt + 1000 - Date.now();
+        if (wait > 0) await new Promise((done) => setTimeout(done, wait));
+        refreshedAt = Date.now();
+        return current(true);
+      })().finally(() => {
+        if (refreshing === started) refreshing = null;
       });
-    }
-    // Pierwsze wczytanie i wymuszone odświeżenie czekają na API; później odświeżanie idzie w tle.
-    return force || loadedAt === 0 ? loading : Promise.resolve(published);
+      refreshing = started;
+      return started;
+    };
+    if (!refreshing) return run();
+    const queued: Promise<Published> = refreshing.then(
+      () => {
+        refreshQueued = null;
+        return run();
+      },
+      () => {
+        refreshQueued = null;
+        return run();
+      },
+    );
+    refreshQueued = queued;
+    return queued;
   }
 
   // ── Gotowe podstrony: HTML liczony raz na wersję treści ──
@@ -360,7 +400,7 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
 
     if (pathname === '/__smtailor/refresh') {
       if (req.method !== 'POST') return void (await send(req, res, 405, 'application/json; charset=utf-8', '{"error":"POST"}', { Allow: 'POST' }));
-      const state = await current(true);
+      const state = await refreshNow();
       return void (await send(req, res, 200, 'application/json; charset=utf-8', JSON.stringify({ refreshed: true, version: state.version }), { 'Cache-Control': 'no-store' }));
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -425,7 +465,7 @@ export function createSiteServer(options: SiteServerOptions): SiteServer {
       return server;
     },
     async refresh() {
-      const state = await current(true);
+      const state = await refreshNow();
       return { version: state.version };
     },
     close: () =>

@@ -371,3 +371,28 @@ test('StaticSections: te same sekcje bez SiteProvider (komponenty serwera), ukry
   assert.equal(live, html);
   assert.throws(() => renderToStaticMarkup(<StaticSections site={themed} content={content} page="brak" />), /nie ma sekcji/);
 });
+
+test('znacznik tytułu sekcji: h1 w pierwszej widocznej sekcji, h2 w pozostałych — tak samo w Sections i StaticSections', async () => {
+  const { StaticSections } = await import('../src/static.js');
+  const Block = defineSection({
+    type: 'blok',
+    label: 'Blok',
+    fields: { title: field.text('Tytuł', { default: 'Blok' }) },
+    render: ({ data, heading: Title }) => <Title>{data.title}</Title>,
+  });
+  const built = defineSite({ name: 'Nagłówki', sections: [Block], pages: [{ id: 'start', path: '/', title: 'Start', sections: [{ type: 'blok' }] }] });
+  const sections = [
+    { id: 'b-1', type: 'blok', data: { title: 'Ukryty' }, hidden: true },
+    { id: 'b-2', type: 'blok', data: { title: 'Pierwszy' } },
+    { id: 'b-3', type: 'blok', data: { title: 'Drugi' } },
+  ];
+  const expected = '<div class="smtailor-section" data-section-type="blok"><h1>Pierwszy</h1></div><div class="smtailor-section" data-section-type="blok"><h2>Drugi</h2></div>';
+  resetPreviewFlag(false);
+  const live = renderToStaticMarkup(
+    <SiteProvider site={built} initialContent={{ pages: { start: { sections } } }}>
+      <Sections page="start" />
+    </SiteProvider>,
+  );
+  assert.equal(live, expected);
+  assert.equal(renderToStaticMarkup(<StaticSections site={built} content={built.resolve({ pages: { start: { sections } } })} page="start" />), expected);
+});

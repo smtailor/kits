@@ -43,7 +43,7 @@ export function StaticSections({ site, content, page, blockContext }: StaticSect
   const items = (content.pages[page]?.sections || []).filter((item) => !item.hidden);
   return (
     <>
-      {items.map((instance) => {
+      {items.map((instance, index) => {
         const def = site.section(instance.type);
         if (!def) return null;
         const variant = site.sectionVariant(instance);
@@ -60,7 +60,7 @@ export function StaticSections({ site, content, page, blockContext }: StaticSect
         const look = site.sectionCss(content.theme, instance.style, instance.type);
         return (
           <div key={instance.id} className="smtailor-section" data-section-type={instance.type} {...colorProps(look)}>
-            <Render id={instance.id} data={instance.data} page={page} preview={false} content={content} />
+            <Render id={instance.id} data={instance.data} page={page} preview={false} content={content} heading={index === 0 ? 'h1' : 'h2'} />
           </div>
         );
       })}

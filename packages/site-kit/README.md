@@ -280,6 +280,9 @@ i **kod weryfikacyjny Google** (Search Console).
 ### Co dopisuje programista
 
 1. Podstrony nie dla wyszukiwarek (logowanie, konto, koszyk): `index: false` w opisie strony.
+   Tytuł sekcji rysuj znacznikiem z właściwości `heading` (`h1` w pierwszej widocznej sekcji, `h2` w kolejnych):
+   `render: ({ data, heading: Title }) => <Title>{data.title}</Title>` — podstrona ma wtedy jeden nagłówek główny,
+   jakkolwiek klient ułoży sekcje.
 2. `src/entry-server.jsx` — opis strony i rysowanie na serwerze:
 
 ```jsx

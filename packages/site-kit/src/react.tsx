@@ -727,7 +727,7 @@ export function useScreenVariant(type: string, label?: string): ReactElement | n
   );
 }
 
-function SectionView({ page, instance }: { page: string; instance: SectionInstance }) {
+function SectionView({ page, instance, heading }: { page: string; instance: SectionInstance; heading: 'h1' | 'h2' }) {
   const { site, preview, content } = useSiteState();
   const def = site.section(instance.type);
   const look = useMemo(() => site.sectionCss(content.theme, instance.style, instance.type), [site, content.theme, instance.style, instance.type]);
@@ -746,7 +746,7 @@ function SectionView({ page, instance }: { page: string; instance: SectionInstan
         ...(instance.hidden ? { 'data-smtailor-hidden': '' } : {}),
       }
     : {};
-  const own = <Render id={instance.id} data={instance.data} page={page} preview={preview} content={content} />;
+  const own = <Render id={instance.id} data={instance.data} page={page} preview={preview} content={content} heading={heading} />;
   // Wygląd z biblioteki wybrany w SMTailor: wariant rysuje się zamiast komponentu sekcji i sam bierze kolory.
   if (variant && blockColors) {
     return (
@@ -774,12 +774,14 @@ export function Sections({ page }: { page: string }) {
   const { site, content, preview } = useSiteState();
   if (!site.page(page)?.sections) throw new Error(`Strona „${page}” nie ma sekcji (ma screen albo jej nie ma).`);
   const items = content.pages[page]?.sections || [];
+  // Nagłówek główny podstrony: tytuł pierwszej widocznej sekcji.
+  const first = items.find((item) => !item.hidden)?.id;
   return (
     <>
       {items
         .filter((item) => preview || !item.hidden)
         .map((item) => (
-          <SectionView key={item.id} page={page} instance={item} />
+          <SectionView key={item.id} page={page} instance={item} heading={item.id === first ? 'h1' : 'h2'} />
         ))}
     </>
   );

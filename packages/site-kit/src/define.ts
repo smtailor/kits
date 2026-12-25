@@ -135,6 +135,12 @@ export interface SectionProps<D extends Values = Values> {
   /** Strona jest w podglądzie edytora SMTailor (dane przykładowe zamiast prawdziwych). */
   preview: boolean;
   /**
+   * Znacznik tytułu sekcji (0.10): `h1` w pierwszej widocznej sekcji strony, `h2` w pozostałych — dzięki temu
+   * każda podstrona ma dokładnie jeden nagłówek główny, jakkolwiek klient ułoży sekcje:
+   * `const Title = heading; <Title>{data.title}</Title>`.
+   */
+  heading: 'h1' | 'h2';
+  /**
    * Cała treść strony połączona z definicjami (0.9) — teksty ekranów (`content.screens`) i wygląd bez hooków,
    * więc ten sam komponent sekcji działa w `Sections` i w `StaticSections` (komponenty serwera).
    */
