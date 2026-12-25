@@ -216,6 +216,11 @@ tylko w podglądzie edytora (`?smtailor-preview` w ramce), np. przez `import()` 
   treści wszystkich podstron i języków.
 - `head={false}` — tytuł, opis i ikonę wpisuje serwer (`site.pageHead`), `SiteProvider` nie rusza nagłówka.
 
+Strona, która przy przejściu między podstronami ładuje się od nowa (zwykłe odnośniki), zostaje w podglądzie:
+`isPreview()` pamięta podgląd w pamięci sesji ramki. Podaj `navigate={(path) => window.location.assign(path)}`,
+żeby edytor mógł otworzyć wybraną podstronę. Tytuł i opis podstrony podane w kodzie (`meta`) trafiają na stronę
+co do znaku — przenoszona strona zachowuje to, co ma dziś w wyszukiwarce.
+
 ### Kolory sekcji
 
 Jak w edytorze stron SMTailor, pojedyncza sekcja może mieć własne kolory. Wygląd mówi, które pola kolorów sekcja

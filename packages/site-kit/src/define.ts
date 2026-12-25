@@ -844,11 +844,14 @@ export function defineSite(def: SiteDef): Site {
   });
 
   // Tytuł i opis podstrony: zapisane w SMTailor, a bez nich wartości na start z opisu strony.
-  const metaLine = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  // Wartość z kodu przechodzi bez zmian (strona przenoszona na site-kit zachowuje tytuły i opisy co do znaku);
+  // wartość z edytora traci tylko łamania linii i powtórzone spacje. Twarde spacje zostają.
+  const metaLine = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/[ \t\r\n]+/g, ' ').trim().slice(0, max) : '');
   const pageMeta = (page: PageDef, stored: unknown) => {
     const saved = stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
-    const pick = (key: 'title' | 'description', max: number) => (typeof saved[key] === 'string' ? metaLine(saved[key], max) : metaLine(page.meta?.[key], max));
-    return { title: pick('title', 160), description: pick('description', 320) };
+    const pick = (key: 'title' | 'description', max: number) =>
+      typeof saved[key] === 'string' ? metaLine(saved[key], max) : typeof page.meta?.[key] === 'string' ? (page.meta[key] as string) : '';
+    return { title: pick('title', 300), description: pick('description', 1000) };
   };
 
   const site: Site = {

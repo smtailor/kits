@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { defineScreen, defineSection, defineSite, field } from '../src/index.js';
-import { applySiteHead, resetPreviewFlag, Sections, SiteProvider, useEditable, usePageTitle, usePreview, usePreviewMode, useScreen, useSiteSettings, useTheme } from '../src/react.js';
+import { applySiteHead, isPreview, resetPreviewFlag, Sections, SiteProvider, useEditable, usePageTitle, usePreview, usePreviewMode, useScreen, useSiteSettings, useTheme } from '../src/react.js';
 
 const Hero = defineSection({
   type: 'hero',
@@ -61,6 +61,41 @@ test('podgląd: sekcje z oznaczeniem do wyboru w edytorze', () => {
   assert.match(html, /data-smtailor-label="Nagłówek"/);
   assert.match(html, /data-preview="true"/);
   resetPreviewFlag(null);
+});
+
+test('podgląd zostaje po pełnym przeładowaniu podstrony w ramce (pamięć sesji)', () => {
+  const store = new Map<string, string>();
+  const frame = (search: string) => ({
+    parent: {},
+    location: { search },
+    sessionStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value) },
+  });
+  const g = globalThis as { window?: unknown };
+  const before = g.window;
+  try {
+    // Zwykłe wejście w ramce (np. osadzona strona): to nie podgląd.
+    g.window = frame('');
+    (g.window as { parent: unknown }).parent = {};
+    resetPreviewFlag(null);
+    assert.equal(isPreview(), false);
+    // Edytor otwiera stronę z parametrem…
+    g.window = frame('?smtailor-preview=1');
+    resetPreviewFlag(null);
+    assert.equal(isPreview(), true);
+    // …a po kliknięciu odnośnika strona ładuje się od nowa, już bez parametru.
+    g.window = frame('');
+    resetPreviewFlag(null);
+    assert.equal(isPreview(), true);
+    // Poza ramką pamięć sesji nie włącza podglądu.
+    const top: { parent?: unknown } = frame('');
+    top.parent = top;
+    g.window = top;
+    resetPreviewFlag(null);
+    assert.equal(isPreview(), false);
+  } finally {
+    g.window = before;
+    resetPreviewFlag(null);
+  }
 });
 
 function Menu() {

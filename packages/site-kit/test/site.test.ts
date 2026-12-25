@@ -421,6 +421,11 @@ test('tytuł i opis podstrony: wartości na start, zmiana w SMTailor, pierwszeń
   });
   // Pusty opis podstrony to świadomy wybór: bierze opis strony.
   assert.deepEqual(site.pageHead(changed, 'home'), { title: 'Nowy tytuł', description: 'Opis strony', icon: 'https://cdn.example.com/i.png' });
+  // Wartość z kodu przechodzi co do znaku (długi opis, twarda spacja); z edytora — bez łamań linii i podwójnych spacji.
+  const long = `Opis\u00a0z twardą spacją ${'x'.repeat(600)}`;
+  const exact = defineSite({ name: 'Dokładna', sections: [langHero], pages: [{ id: 'home', path: '/', title: 'Start', sections: [{ type: 'hero' }], meta: { title: 'Tytuł  z kodu', description: long } }] });
+  assert.deepEqual(exact.resolve(null).pageMeta.home, { title: 'Tytuł  z kodu', description: long });
+  assert.equal(exact.resolve({ pageMeta: { home: { description: 'Z\u00a0edytora\n  dwie   linie' } } }).pageMeta.home.description, 'Z\u00a0edytora dwie linie');
   // Strona bez opisów podstron: tytuł z ustawień.
   const plain = defineSite({ name: 'Jedna', sections: [langHero], pages: [{ id: 'home', path: '/', title: 'Start', sections: [{ type: 'hero' }] }] });
   assert.deepEqual(plain.resolve(null).pageMeta.home, { title: '', description: '' });

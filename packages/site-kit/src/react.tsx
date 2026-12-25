@@ -42,9 +42,13 @@ const BlockContextInputContext = createContext<BlockContextInput | undefined>(un
 
 let previewFlag: boolean | null = null;
 
+const PREVIEW_STORAGE_KEY = 'smtailor-preview';
+
 /**
  * Czy strona jest w podglądzie edytora: w ramce i otwarta z ?smtailor-preview. Liczone raz, przy pierwszym
- * wywołaniu — przejścia między stronami w aplikacji (router) nie wyłączają podglądu.
+ * wywołaniu — przejścia między stronami w aplikacji (router) nie wyłączają podglądu. Strona, która przy
+ * przejściu ładuje się od nowa (zwykłe odnośniki, Next.js bez routera po stronie przeglądarki), zostaje
+ * w podglądzie do końca sesji tej ramki (0.9): znacznik jest w `sessionStorage` ramki.
  */
 export function isPreview(): boolean {
   if (previewFlag !== null) return previewFlag;
@@ -55,7 +59,18 @@ export function isPreview(): boolean {
   } catch {
     framed = true;
   }
-  previewFlag = framed && new URLSearchParams(window.location.search).has(PREVIEW_PARAM);
+  if (!framed) {
+    previewFlag = false;
+    return previewFlag;
+  }
+  let opened = new URLSearchParams(window.location.search).has(PREVIEW_PARAM);
+  try {
+    if (opened) window.sessionStorage.setItem(PREVIEW_STORAGE_KEY, '1');
+    else opened = window.sessionStorage.getItem(PREVIEW_STORAGE_KEY) === '1';
+  } catch {
+    // Przeglądarka nie daje pamięci sesji w ramce: podgląd tylko z parametrem w adresie.
+  }
+  previewFlag = opened;
   return previewFlag;
 }
 
