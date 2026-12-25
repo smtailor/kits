@@ -86,6 +86,7 @@ before(async () => {
   app.set('trust proxy', 'loopback');
   app.use('/smtailor', kit.router());
   app.use('/api/shop', kit.shop.storefrontRouter());
+  app.use('/api/konfigurator', kit.shop.storefrontRouter({ unlisted: true }));
   api = await serve(app);
 });
 
@@ -180,6 +181,12 @@ test('pośrednik sprzedaży: klucz zostaje na serwerze, IP kupującego, idempote
   assert.equal(catalog.status, 200);
   assert.deepEqual(catalog.body.catalog.products[0].params, { 'pc.socket': 'AM5' });
   assert.equal(calls.at(-1)!.headers.ip, '127.0.0.1');
+  // Produkty ukryte na stronach sklepu: tylko gdy aplikacja włączy to na serwerze — przeglądarka sama nie może.
+  assert.deepEqual(calls.at(-1)!.query, {});
+  await api.request('GET', '/api/shop/catalog?unlisted=1');
+  assert.deepEqual(calls.at(-1)!.query, {});
+  await api.request('GET', '/api/konfigurator/catalog');
+  assert.deepEqual(calls.at(-1)!.query, { unlisted: '1' });
   const denied = await api.request('POST', '/api/shop/orders', { returnUrl: 'https://obca.example.com' });
   assert.equal(denied.status, 400);
   assert.deepEqual(denied.body, { code: 'RETURN_URL_NOT_ALLOWED', message: 'Adres powrotu spoza listy.', field: 'returnUrl' });

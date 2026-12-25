@@ -92,6 +92,9 @@ export type ViewDef<R = any> =
       data: (record: R, ctx: Ctx) => TableData | Promise<TableData>;
     };
 
+/** Podpowiedzi formularza: tekst pod polem o danej ścieżce. */
+export type FormHints = Record<string, string | null | undefined> | null | undefined | void;
+
 export interface ResourceHooks<R = any> {
   /** Przed zapisem (edycja i dodawanie). Można zmienić `changes` albo rzucić `userError`. */
   beforeSave?: (changes: Record<string, unknown>, ctx: Ctx, record: R | null) => void | Promise<void>;
@@ -118,6 +121,13 @@ export interface ResourceDef<R = any> {
   /** Wartości startowe nowego rekordu. */
   defaults?: Record<string, unknown> | ((ctx: Ctx) => Record<string, unknown>);
   hooks?: ResourceHooks<R>;
+  /**
+   * Podpowiedzi na żywo w formularzu: krótki tekst pod polem, liczony z tego, co jest teraz wpisane
+   * (np. cena wybranej części, suma zamówienia). `values` to szkic formularza — jeszcze nie zapisany i nie
+   * sprawdzony jak przy zapisie; `record` to zapisany rekord albo `null` przy dodawaniu.
+   * Zwraca `{ [pole]: 'tekst' }`; pola bez podpowiedzi pomija. Błąd funkcji nie psuje formularza.
+   */
+  hints?: (values: Record<string, unknown>, ctx: Ctx, record: R | null) => FormHints | Promise<FormHints>;
   actions?: Record<string, ActionDef<R>>;
   /** Zakładki na stronie rekordu: powiązane rekordy, wykres, tabela. */
   views?: Record<string, ViewDef<R>>;
@@ -268,6 +278,8 @@ export function normalizeResource(name: string, def: ResourceDef, problems: stri
       run: async () => undefined,
     });
   }
+
+  if (def.hints !== undefined && typeof def.hints !== 'function') problems.push(`${where}.hints: podaj funkcję (values, ctx, record) => ({ pole: 'tekst' })`);
 
   const views = new Map<string, NormalizedView>();
   for (const [viewName, viewDef] of Object.entries(def.views || {})) {

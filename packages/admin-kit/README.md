@@ -7,6 +7,7 @@ Gotowy panel administracyjny dla aplikacji z [`@smtailor/app-kit`](../app-kit). 
 - listy z wyszukiwaniem, filtrami, sortowaniem, stronami i koszem;
 - szczegóły rekordu, edycja z komunikatami przy polach, historia zmian rekordu;
 - akcje na rekordzie, zbiorcze i globalne, z formularzem i potwierdzeniem; wartości jednorazowe (np. hasła tymczasowe) pokazane raz z przyciskiem „Kopiuj”;
+- podpowiedzi na żywo pod polami formularza (zasób z `hints`, np. cena wybranej pozycji): po otwarciu i chwilę po każdej zmianie;
 - ustawienia, dziennik zmian, konta panelu;
 - tryb jasny i ciemny, układ na telefon, obsługa klawiatury i czytników ekranu.
 

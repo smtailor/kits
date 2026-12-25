@@ -385,6 +385,8 @@ export class Kit {
                 ...(def.type === 'chart' ? { format: def.format ?? 'number', ...(def.unit ? { unit: def.unit } : {}) } : {}),
               },
         ),
+        // Formularz pyta o podpowiedzi na żywo (POST …/_hints) tylko wtedy, gdy zasób je liczy.
+        ...(typeof r.def.hints === 'function' ? { hints: true } : {}),
         can: { create: can(r, 'create'), update: can(r, 'update'), delete: can(r, 'delete') },
         menu: r.menu,
       }));

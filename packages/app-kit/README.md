@@ -188,6 +188,7 @@ kit.defineResource('nazwa', {
   access: { read: 'view', create: 'edit', update: 'edit', delete: 'edit' }, // poziom, true/false albo (ctx, rekord) => bool
   defaults: { … },               // wartości startowe nowego rekordu (też funkcja ctx => …); panel pokazuje je w formularzu „Dodaj”
   hooks: { beforeSave, afterSave, beforeDelete, afterDelete },
+  hints: (wartości, ctx, rekord) => ({ pole: 'tekst' }), // podpowiedzi na żywo w formularzu (niżej)
   actions: { … },
   views: { … },                  // zakładki na stronie rekordu (niżej)
   menu: { group: 'Sprzedaż', order: 10, hidden: false },
@@ -195,6 +196,21 @@ kit.defineResource('nazwa', {
 ```
 
 **Hooki.** `beforeSave(zmiany, ctx, rekord | null)` może zmienić `zmiany` albo przerwać zapis przez `throw kit.userError('Komunikat', { pole: 'Błąd przy polu' })`. Komunikat zobaczy osoba w panelu.
+
+**Podpowiedzi na żywo (`hints`).** Krótki tekst pod polem formularza, liczony z tego, co jest teraz wpisane — zanim osoba zapisze. Na przykład cena wybranej części albo suma liczona z kilku pól:
+
+```js
+hints: async (values, ctx, record) => {
+  // values: szkic formularza (tylko pola, które osoba może zmienić); record: zapisany rekord albo null przy dodawaniu
+  const part = values.part ? await Part.findById(values.part).lean() : null;
+  return {
+    part: part ? `${part.price} zł` : null,
+    pricingMode: part ? `Cena teraz: ${part.price + (values.surcharge || 0)} zł` : 'Wybierz część, żeby zobaczyć cenę.',
+  };
+},
+```
+
+Panel pyta po otwarciu formularza i chwilę po każdej zmianie (`POST /admin/:zasób/_hints`). Szkic nie jest sprawdzany jak przy zapisie: puste pole wymagane ma wartość `null`, a pole z wartością nie do odczytania jest pomijane — weź je wtedy z `record`. Tekst ma najwyżej 300 znaków i trafia tylko pod pola opisane w `fields`. Podpowiedź niczego nie blokuje: błąd funkcji trafia do logu, a formularz działa dalej bez podpowiedzi. Do sprawdzania danych służy `beforeSave`.
 
 **Gdzie to naprawić (`fix`).** Błąd może wskazać miejsce, w którym da się usunąć jego przyczynę. SMTailor pokaże wtedy przy komunikacie przycisk (także przy zadaniu w tle, które się nie udało):
 
@@ -325,6 +341,7 @@ kit.shop.pricing({
 });
 
 // Pośrednik sprzedaży dla strony: klucz zostaje na serwerze, IP kupującego idzie do sklepu.
+// `{ unlisted: true }` — katalog także z produktami ukrytymi na stronach sklepu (pole `listed: false`), np. dla konfiguratora.
 app.use('/api/shop', kit.shop.storefrontRouter());
 
 // Powiadomienia o zamówieniach (podpisane przez SMTailor, każde obsłużone raz).
@@ -350,6 +367,7 @@ await kit.shop.pushPrices();
   - Ponowny import tego samego numeru zachowuje warianty, więc koszyki i zamówienia działają dalej.
   - **Zestaw** to produkt z polem `set`: `{ pricing: 'live' | 'fixed', components: [{ externalId, variantExternalId?, quantity? }] }` — np. gotowy komputer z części. Przy `live` cena w sklepie to suma aktualnych cen części, a `price` to dopłata (może być 0), więc zmiana ceny części od razu zmienia cenę zestawu. Przy `fixed` `price` to cena zestawu. Zestaw nie ma wariantów ani własnego stanu: sprzedaż zdejmuje stan części, a `stock` w odczycie mówi, ile zestawów da się złożyć. Części wysyła się przed zestawem (w jednym imporcie — wcześniej na liście). W odczycie `price` to to, co ustawiono, `currentPrice` — cena w sklepie, a `set.components` niesie części z cenami i stanami; część ma `inSets` i nie da się jej usunąć, dopóki zestaw istnieje.
   - `marketing: false` — produkt domyślnie nie trafia do postów, rolek ani harmonogramu biznesu (np. części, których nie warto reklamować pojedynczo). Właściciel może to zmienić w SMTailor (Oferta → produkt → „Pokazuj w postach i rolkach”), a jego wybór zostaje, dopóki aplikacja nie wyśle innej wartości.
+  - `listed: false` — produkt domyślnie nie jest widoczny na stronach sklepu (listy, wyszukiwarka, karta produktu), np. część sprzedawana tylko w zestawie albo w konfiguratorze. Dalej może być częścią zestawu i da się go zamówić przez API. Właściciel może to zmienić w SMTailor (Sklep → produkt → „Widoczność”), a jego wybór zostaje, dopóki aplikacja nie wyśle innej wartości. Odczyt produktu zwraca `listed` (stan teraz) i `listedDefault` (ostatnia wartość z aplikacji).
 - **Ceny.**
   - `priceFromCost(cost, rules, category)` liczy cenę z kosztu.
   - `pricingRules(values)` zamienia ustawienia na zasady.
@@ -392,6 +410,7 @@ await kit.shop.pushPrices();
 | `POST /admin/:zasób/:id/actions/:akcja`           | akcja na rekordzie                          |
 | `POST /admin/:zasób/_actions/:akcja`              | akcja zbiorcza (`ids`) albo globalna        |
 | `GET /admin/:zasób/_lookup`                       | wybór rekordu dla pola `ref`                |
+| `POST /admin/:zasób/_hints`                       | podpowiedzi formularza: `{ values, id? }` → `{ hints: { pole: tekst } }` |
 | `GET /admin/:zasób/:id/views/:zakładka`           | dane wykresu albo tabeli zakładki           |
 | `GET /admin/:zasób/_jobs?active=1`                | zadania w tle zasobu (trwające)             |
 | `GET /admin/_jobs/:id`, `POST /admin/_jobs/:id/cancel` | stan zadania, przerwanie               |

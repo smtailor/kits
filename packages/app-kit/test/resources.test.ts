@@ -10,6 +10,7 @@ const { User, Vehicle } = models();
 let db: MongoMemoryServer;
 let api: TestClient;
 let calls: string[] = [];
+let hintCalls: { values: Record<string, unknown>; record: string | null }[] = [];
 
 before(async () => {
   db = await startDb();
@@ -76,6 +77,19 @@ before(async () => {
     search: ['marka', 'model', 'numerVin'],
     filters: { idusera: true, 'masy.opony': true, bezVin: { label: 'Bez VIN', where: { numerVin: { $in: [null, ''] } } } },
     access: { delete: 'owner' },
+    // Podpowiedzi na żywo: właściciel pojazdu i masa opon z tego, co jest wpisane w formularzu.
+    hints: async (values, _ctx, record) => {
+      hintCalls.push({ values, record: record ? String(record._id) : null });
+      if (values.marka === 'Wybuch') throw new Error('bum');
+      const owner = values.idusera ? await User.findById(String(values.idusera)).lean<{ nazwa: string }>() : null;
+      return {
+        idusera: owner ? `Właściciel: ${owner.nazwa}` : null,
+        'masy.opony': typeof values['masy.opony'] === 'number' ? `  ${values['masy.opony']} kg\n opon ` : undefined,
+        numerVin: 'x'.repeat(400),
+        nieMa: 'pole spoza opisu',
+        model: 42 as unknown as string,
+      };
+    },
     hooks: {
       beforeSave: (changes) => {
         calls.push('beforeSave');
@@ -102,6 +116,7 @@ after(async () => {
 
 beforeEach(async () => {
   calls = [];
+  hintCalls = [];
   await clearDb();
 });
 
@@ -137,6 +152,9 @@ test('capabilities i manifest', async () => {
   );
   const vehicles = view.body.resources.find((r: any) => r.name === 'vehicles');
   assert.equal(vehicles.trash, true);
+  // Znacznik podpowiedzi na żywo ma tylko zasób, który je liczy.
+  assert.equal(vehicles.hints, true);
+  assert.equal('hints' in users, false);
   assert.deepEqual(vehicles.fields.find((f: any) => f.key === 'rocznik').pattern, { source: '^\\d{4}$', flags: '' });
   // Wartości startowe nowego rekordu idą do panelu przy polach (formularz „Dodaj” je pokazuje).
   assert.equal(vehicles.fields.find((f: any) => f.key === 'model').default, 'Nieznany');
@@ -368,4 +386,46 @@ test('wybór rekordu (lookup) i nieznane adresy', async () => {
   assert.equal((await api.request('GET', '/smtailor/admin/users/64b000000000000000000000', undefined, asView)).status, 404);
   const bad = await fetch(`${api.url}/smtailor/admin/users`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-smtailor-admin': '1', ...asEdit }, body: '{zły' });
   assert.equal(bad.status, 400);
+});
+
+test('podpowiedzi formularza: szkic, uprawnienia, tylko znane pola, błąd funkcji nie psuje formularza', async () => {
+  const { anna, v1, v3 } = await seed();
+  const path = '/smtailor/admin/vehicles/_hints';
+
+  // Nowy rekord: szkic bez sprawdzania „wymagane” — puste pole to null, a złej wartości nie ma w szkicu.
+  const draft = await api.request('POST', path, { values: { idusera: String(anna._id), 'masy.opony': '30', marka: '', rocznik: 'dawno', nieznane: 1 } }, asEdit);
+  assert.equal(draft.status, 200);
+  assert.deepEqual(hintCalls[0], { values: { idusera: String(anna._id), 'masy.opony': 30, marka: null }, record: null });
+  assert.equal(draft.body.hints.idusera, 'Właściciel: Anna Nowak');
+  assert.equal(draft.body.hints['masy.opony'], '30 kg opon', 'białe znaki są porządkowane');
+  assert.equal(draft.body.hints.numerVin.length, 300, 'tekst jest przycinany');
+  assert.deepEqual(Object.keys(draft.body.hints).sort(), ['idusera', 'masy.opony', 'numerVin'], 'tylko pola z opisu i tylko teksty');
+
+  // Edycja: funkcja dostaje zapisany rekord; rekord z kosza i nieznany rekord nie dają podpowiedzi.
+  const edit = await api.request('POST', path, { values: { marka: 'Skoda' }, id: String(v1._id) }, asEdit);
+  assert.equal(edit.status, 200);
+  assert.deepEqual(hintCalls[1], { values: { marka: 'Skoda' }, record: String(v1._id) });
+  assert.equal((await api.request('POST', path, { values: {}, id: String(v3._id) }, asEdit)).status, 403);
+  assert.equal((await api.request('POST', path, { values: {}, id: '64b000000000000000000000' }, asEdit)).status, 404);
+
+  // Uprawnienia jak do formularza.
+  assert.equal((await api.request('POST', path, { values: {} }, asView)).status, 403);
+  assert.equal((await api.request('POST', path, { values: {} })).status, 401);
+
+  // Błąd funkcji aplikacji: formularz działa dalej, bez podpowiedzi.
+  const realError = console.error;
+  const logged: unknown[] = [];
+  console.error = (...args: unknown[]) => void logged.push(args);
+  try {
+    const broken = await api.request('POST', path, { values: { marka: 'Wybuch' } }, asEdit);
+    assert.equal(broken.status, 200);
+    assert.deepEqual(broken.body, { hints: {} });
+  } finally {
+    console.error = realError;
+  }
+  assert.equal(logged.length, 1);
+
+  // Zasób bez `hints` i zła treść zapytania.
+  assert.deepEqual((await api.request('POST', '/smtailor/admin/users/_hints', { values: { nazwa: 'Ala' } }, asOwner)).body, { hints: {} });
+  assert.deepEqual((await api.request('POST', path, { values: 'tekst' }, asEdit)).body.hints.numerVin.length, 300);
 });

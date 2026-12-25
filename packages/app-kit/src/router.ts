@@ -170,6 +170,8 @@ export function buildRouter(kit: Kit): Router {
 
   router.get('/admin/:resource', wrap(async (req) => internals.service.list(req.params.resource, req.originalUrl, await ctxOf(req))));
   router.post('/admin/:resource', wrap(async (req) => internals.service.create(req.params.resource, req.body, await ctxOf(req))));
+  // Podpowiedzi na żywo w formularzu rekordu (szkic → teksty pod polami).
+  router.post('/admin/:resource/_hints', wrap(async (req) => internals.service.hints(req.params.resource, req.body, await ctxOf(req))));
   router.get('/admin/:resource/_lookup', wrap(async (req) => internals.service.lookup(req.params.resource, req.originalUrl, await ctxOf(req))));
   router.post(
     '/admin/:resource/_actions/:action',

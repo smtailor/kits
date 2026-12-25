@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api';
 import { ActionDialog, ConfirmDialog, RESTORE_ACTION, type ActionTarget } from '../components/actions';
-import { FieldInput, FieldValue, changedValues, fieldDefaults, formPayload, groupBySection, initialForm, type FormState } from '../components/fields';
+import { FieldInput, FieldValue, changedValues, draftValues, fieldDefaults, formPayload, groupBySection, initialForm, type FormState } from '../components/fields';
 import { ActiveJobs } from '../components/jobs';
 import { Badge, Button, ErrorBox, Icon, Spinner } from '../components/ui';
 import { RecordView } from '../components/views';
@@ -10,17 +10,57 @@ import { Link, navigate, useLocation } from '../router';
 import type { ActionMeta, Detail, Field, ResourceMeta } from '../types';
 import { AuditList } from './audit';
 
+/**
+ * Podpowiedzi na żywo pod polami (zasób z `hints`): po otwarciu formularza i chwilę po każdej zmianie.
+ * Poprzednie zostają do czasu nowych, spóźniona odpowiedź jest pomijana, a błąd niczego nie blokuje.
+ */
+function useFormHints(resource: ResourceMeta, fields: Field[], form: FormState, id: string | null, active = true): Record<string, string> {
+  const { api } = usePanel();
+  const apiRef = useRef(api);
+  apiRef.current = api;
+  const [hints, setHints] = useState<Record<string, string>>({});
+  const asked = useRef(false);
+  const draft = active && resource.hints ? JSON.stringify(draftValues(fields, form)) : null;
+  useEffect(() => {
+    if (draft === null) {
+      asked.current = false;
+      setHints({});
+      return undefined;
+    }
+    let stale = false;
+    const timer = setTimeout(
+      () => {
+        apiRef.current.hints(resource.name, JSON.parse(draft) as Record<string, unknown>, id ?? undefined).then(
+          (result) => {
+            if (!stale) setHints(result?.hints ?? {});
+          },
+          () => undefined,
+        );
+      },
+      asked.current ? 400 : 0,
+    );
+    asked.current = true;
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [resource.name, id, draft]);
+  return hints;
+}
+
 function FormFields({
   fields,
   form,
   setForm,
   errors,
+  hints = {},
   detail,
 }: {
   fields: Field[];
   form: FormState;
   setForm: (updater: (f: FormState) => FormState) => void;
   errors: Record<string, string>;
+  hints?: Record<string, string>;
   detail?: Detail;
 }) {
   return (
@@ -46,6 +86,7 @@ function FormFields({
                     value={form[field.key]}
                     onChange={(value) => setForm((f) => ({ ...f, [field.key]: value }))}
                     error={errors[field.key]}
+                    hint={hints[field.key]}
                     errors={errors}
                     autoFocus={gi === 0 && index === 0}
                     refs={detail?.refs}
@@ -72,6 +113,7 @@ export function CreatePage({ resource }: { resource: ResourceMeta }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const hints = useFormHints(resource, fields, form, null);
   const base = `/r/${resource.name}`;
 
   if (!resource.can.create) return <ErrorBox error={new Error('Nie możesz dodawać rekordów w tej zakładce.')} />;
@@ -105,7 +147,7 @@ export function CreatePage({ resource }: { resource: ResourceMeta }) {
           }
         }}
       >
-        <FormFields fields={fields} form={form} setForm={setForm} errors={errors} />
+        <FormFields fields={fields} form={form} setForm={setForm} errors={errors} hints={hints} />
         {message ? (
           <p className="form-message" role="alert">
             {message}
@@ -135,6 +177,7 @@ export function RecordPage({ resource, id }: { resource: ResourceMeta; id: strin
   const [running, setRunning] = useState<{ action: ActionMeta; target: ActionTarget } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
+  const hints = useFormHints(resource, resource.fields.filter((f) => !f.readOnly && !f.createOnly), form, id, editing);
   const base = `/r/${resource.name}`;
 
   if (state.loading && !state.data) return <Spinner />;
@@ -249,7 +292,7 @@ export function RecordPage({ resource, id }: { resource: ResourceMeta; id: strin
             void save();
           }}
         >
-          <FormFields fields={resource.fields} form={form} setForm={setForm} errors={errors} detail={detail} />
+          <FormFields fields={resource.fields} form={form} setForm={setForm} errors={errors} hints={hints} detail={detail} />
           {message ? (
             <p className="form-message" role="alert">
               {message}

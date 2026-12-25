@@ -49,6 +49,7 @@ test('błędy w opisie zatrzymują start z podpowiedzią', () => {
       search: ['marka', 'idusera'],
       filters: { rocznk: true },
       actions: { zla: {} as any },
+      hints: 'cena' as any,
     });
     kit.defineResource('users', { model: User, fields: { password: { type: 'text' } } });
   });
@@ -60,6 +61,7 @@ test('błędy w opisie zatrzymują start z podpowiedzią', () => {
   assert.match(text, /vehicles\.filters\.rocznk: pole „rocznk” nie ma opisu w fields/);
   assert.match(text, /vehicles\.fields\.dziwne: nieznany typ „kolor”/);
   assert.match(text, /vehicles\.actions\.zla: akcja wymaga funkcji `run`/);
+  assert.match(text, /vehicles\.hints: podaj funkcję/);
   assert.match(text, /vehicles\.vin2: w modelu TVehicle nie ma pola „vin2”/);
   assert.match(text, /vehicles\.idusera: wskazuje na zasób „uzytkownicy”, którego nie ma/);
   assert.match(text, /vehicles\.softDelete: pole „marka” ma być datą \(Date\), a jest String/);
