@@ -8,6 +8,119 @@ const MAX_SECTIONS = 60;
 
 export type Values = Record<string, any>;
 
+/**
+ * Role elementów strony ze słownika SMTailor: po co element jest na stronie, niezależnie od wyglądu
+ * (np. `header`, `hero`, `faq`, `cta`, `footer`). Elementy tej samej roli to wymienne wyglądy.
+ */
+export const SECTION_ROLES = [
+  'header',
+  'hero',
+  'promo',
+  'text',
+  'features',
+  'offer',
+  'gallery',
+  'stats',
+  'testimonials',
+  'faq',
+  'products',
+  'sale-products',
+  'product',
+  'product-search',
+  'product-filters',
+  'product-categories',
+  'product-page',
+  'cart',
+  'cart-button',
+  'delivery',
+  'legal',
+  'form',
+  'cta',
+  'map',
+  'contact',
+  'footer',
+] as const;
+export type SectionRole = (typeof SECTION_ROLES)[number];
+
+/** Cztery kolory elementu, z których wariant wylicza wszystkie swoje barwy. */
+export interface BlockColors {
+  background: string;
+  text: string;
+  accent: string;
+  surface: string;
+}
+
+/** To, co wariant dostaje od aplikacji poza treścią (`SiteProvider blockContext`). */
+export interface BlockContext {
+  /** Strona jest w podglądzie edytora SMTailor. */
+  preview: boolean;
+  /** Koszyk aplikacji do odnośnika koszyka w nagłówku; brak — bez koszyka. */
+  cart?: { count: number; href: string };
+  /** Dowolne dodatki aplikacji. */
+  [key: string]: unknown;
+}
+
+export interface BlockProps {
+  /** Identyfikator elementu na stronie (sekcji albo `screen-<rodzaj>`). */
+  id: string;
+  /** Treść wariantu zapisana w SMTailor (pola zna biblioteka, nie site-kit). */
+  data: Values;
+  colors: BlockColors;
+  context: BlockContext;
+}
+
+/** Jeden wariant z biblioteki: wygląd elementu o danej roli. */
+export interface BlockDef {
+  role: string;
+  name?: string;
+  Component: ComponentType<BlockProps>;
+  /** Treść na start, gdy wariant nie ma jeszcze zapisanej własnej. */
+  defaults?: () => Values;
+}
+
+/**
+ * Biblioteka wariantów (wyglądów z edytora stron SMTailor), którą aplikacja podaje w `defineSite({ blocks })`.
+ * site-kit jej nie zawiera — dostaje ją aplikacja jako osobną paczkę.
+ */
+export interface BlockLibrary {
+  name: string;
+  version: string;
+  /** CSS wszystkich wariantów (wstrzykiwany raz do <head>). */
+  css: string;
+  types: Record<string, BlockDef>;
+}
+
+/** Wybrany w SMTailor wygląd elementu z biblioteki: typ wariantu i jego treść. */
+export interface VariantValue {
+  type: string;
+  data: Values;
+}
+
+/** Wariant, który strona umie narysować: jest w bibliotece i ma tę samą rolę co element. */
+export interface ResolvedVariant extends VariantValue {
+  block: BlockDef;
+}
+
+const VARIANT_TYPE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
+const ROLE_FIELD_KEY = /^[a-zA-Z][a-zA-Z0-9_-]{0,59}$/;
+const MAX_VARIANT_CHARS = 200000;
+const BLOCK_COLOR_DEFAULTS: BlockColors = { background: '#ffffff', text: '#111111', accent: '#111111', surface: '#f5f5f5' };
+
+/** Wariant z zapisanej treści: tylko granice (typ, obiekt, rozmiar) — pól wariantu site-kit nie zna. */
+function cleanVariant(raw: unknown): VariantValue | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const { type, data } = raw as { type?: unknown; data?: unknown };
+  if (typeof type !== 'string' || !VARIANT_TYPE.test(type)) return undefined;
+  if (data === undefined || data === null) return { type, data: {} };
+  if (typeof data !== 'object' || Array.isArray(data)) return undefined;
+  try {
+    if (JSON.stringify(data).length > MAX_VARIANT_CHARS) return undefined;
+  } catch {
+    return undefined;
+  }
+  return { type, data: data as Values };
+}
+
 /** Role kolorów elementu → pola kolorów wyglądu, które element zmienia (np. `{ accent: 'buttonColor' }`). */
 export type ColorMap = Partial<Record<ColorRole, string>>;
 
@@ -38,6 +151,18 @@ export interface SectionDef<D extends Values = Values> {
    * `{ accent: 'menuColor' }`) zmienia, które pole wyglądu zmienia dana rola w tej sekcji.
    */
   colors?: boolean | ColorMap;
+  /**
+   * Rola sekcji ze słownika SMTailor (`SECTION_ROLES`), np. `hero`, `faq`, `cta`. W SMTailor widać ją jako
+   * etykietę, a sekcję z rolą można zamienić na inny wygląd tej samej roli z biblioteki („Zmień wygląd”),
+   * gdy strona podaje bibliotekę wariantów (`defineSite({ blocks })`).
+   */
+  role?: SectionRole;
+  /**
+   * Pola puli roli → pola tej sekcji, gdy nazywają się inaczej, np. `{ headline: 'title', lead: 'text',
+   * primary: 'button' }` — po tym treść przechodzi na wariant z biblioteki. Pole o tej samej nazwie co
+   * w puli nie potrzebuje wpisu.
+   */
+  roleFields?: Record<string, string>;
   fields: FieldMap;
   render: ComponentType<SectionProps<D>>;
 }
@@ -54,6 +179,16 @@ export interface ScreenDef {
    * z `useEditable({ kind: 'screen', screen })`. Domyślnie tak, gdy wygląd ma `sectionColors`.
    */
   colors?: boolean | ColorMap;
+  /** Rola ekranu ze słownika SMTailor (`SECTION_ROLES`), np. `header`, `footer` — jak `role` sekcji. */
+  role?: SectionRole;
+  /** Pola puli roli → pola tego ekranu, gdy nazywają się inaczej — jak `roleFields` sekcji. */
+  roleFields?: Record<string, string>;
+  /**
+   * Dawna nazwa ekranu, po którym ten przejął pola (np. „Menu i stopka” rozdzielone na nagłówek i stopkę).
+   * Dopóki ekran nie ma własnej zapisanej treści, bierze wartości pól o tych samych kluczach (i kolory)
+   * z treści zapisanej pod dawną nazwą — opublikowana strona nie traci treści po zmianie w kodzie.
+   */
+  from?: string;
   fields: FieldMap;
 }
 
@@ -119,6 +254,12 @@ export interface SiteDef {
    * wartości na start; `false` — aplikacja sama pilnuje tytułu i ikony (blok znika z SMTailor).
    */
   settings?: false | SiteSettingsDef;
+  /**
+   * Biblioteka wariantów — wyglądów z edytora stron SMTailor. Z nią element z rolą (`role`) można w SMTailor
+   * zamienić na inny wygląd tej samej roli („Zmień wygląd”), a strona rysuje wybrany wariant zamiast własnego
+   * komponentu: `Sections` robi to samo, ekran używa `useScreenVariant`.
+   */
+  blocks?: BlockLibrary | null;
   theme?: ThemeDef;
   sections?: SectionDef<any>[];
   screens?: ScreenDef[];
@@ -142,6 +283,8 @@ export interface SectionInstance {
   data: Values;
   hidden?: boolean;
   style?: SectionStyle;
+  /** Wygląd z biblioteki wybrany w SMTailor zamiast własnego komponentu sekcji. */
+  variant?: VariantValue;
 }
 
 /** Treść strony zapisana w aplikacji (szkic albo opublikowana). */
@@ -154,6 +297,8 @@ export interface SiteContent {
   screenStyles?: Record<string, SectionStyle>;
   /** Ustawienia strony: tytuł, opis, ikona (pola z `manifest.settings`). */
   settings?: Values;
+  /** Wyglądy ekranów wybrane z biblioteki (rodzaj ekranu → wariant). */
+  screenVariants?: Record<string, unknown>;
 }
 
 /** Treść połączona z definicjami: każde pole ma wartość, nieznane sekcje i pola są pominięte. */
@@ -165,6 +310,8 @@ export interface ResolvedContent {
   screenStyles: Record<string, SectionStyle>;
   /** Ustawienia strony (puste, gdy strona ma `settings: false`). */
   settings: Values;
+  /** Tylko ekrany z wyglądem wybranym z biblioteki. */
+  screenVariants: Record<string, VariantValue>;
 }
 
 export interface SiteManifest {
@@ -179,8 +326,36 @@ export interface SiteManifest {
    * `colors`: czy sekcja albo ekran może mieć własne kolory; `colorFields`: role, które w tym elemencie zmieniają
    * inne pola wyglądu niż `theme.sectionColors` (gdy element ma własną mapę).
    */
-  sections: { type: string; label: string; description?: string; category?: string; app: boolean; colors: boolean; colorFields?: ColorMap; fields: FieldJson[]; defaults: Values }[];
-  screens: { type: string; label: string; description?: string; global: boolean; colors: boolean; colorFields?: ColorMap; fields: FieldJson[]; defaults: Values }[];
+  /** `role`, `roleFields` (0.8): rola elementu ze słownika SMTailor i pola puli roli → pola elementu. */
+  sections: {
+    type: string;
+    label: string;
+    description?: string;
+    category?: string;
+    app: boolean;
+    colors: boolean;
+    colorFields?: ColorMap;
+    role?: string;
+    roleFields?: Record<string, string>;
+    fields: FieldJson[];
+    defaults: Values;
+  }[];
+  /** `from` (0.8): dawna nazwa ekranu, z której ekran bierze zapisaną treść, dopóki nie ma własnej. */
+  screens: {
+    type: string;
+    label: string;
+    description?: string;
+    global: boolean;
+    colors: boolean;
+    colorFields?: ColorMap;
+    role?: string;
+    roleFields?: Record<string, string>;
+    from?: string;
+    fields: FieldJson[];
+    defaults: Values;
+  }[];
+  /** Warianty (0.8), które strona umie narysować — z biblioteki podanej w `defineSite({ blocks })`. */
+  blocks?: { name: string; version: string; types: { type: string; role: string }[] };
   pages: { id: string; path: string; title: string; group?: string; kind: 'sections' | 'screen'; screen?: string; previewPath: string; sections?: SectionInstance[] }[];
 }
 
@@ -190,6 +365,26 @@ export class SiteDefinitionError extends Error {
     super(`Opis strony ma błędy:\n- ${problems.join('\n- ')}`);
     this.name = 'SiteDefinitionError';
     this.problems = problems;
+  }
+}
+
+/** Rola elementu i mapa pól puli: znana rola, a w mapie tylko pola, które element ma. */
+function checkRole(at: string, element: { role?: unknown; roleFields?: unknown; fields?: FieldMap }, problems: string[]) {
+  const { role, roleFields } = element;
+  if (role !== undefined && !(SECTION_ROLES as readonly string[]).includes(role as string)) {
+    problems.push(`${at}.role: nieznana rola „${String(role)}” (znane: ${SECTION_ROLES.join(', ')})`);
+  }
+  if (roleFields === undefined) return;
+  if (!roleFields || typeof roleFields !== 'object' || Array.isArray(roleFields)) {
+    problems.push(`${at}.roleFields: podaj { polePuli: 'poleElementu' }`);
+    return;
+  }
+  if (role === undefined) problems.push(`${at}.roleFields: mapa pól ma sens tylko razem z role`);
+  for (const [pool, own] of Object.entries(roleFields as Record<string, unknown>)) {
+    if (!ROLE_FIELD_KEY.test(pool)) problems.push(`${at}.roleFields.${pool}: niepoprawna nazwa pola puli`);
+    if (typeof own !== 'string' || !Object.prototype.hasOwnProperty.call(element.fields || {}, own)) {
+      problems.push(`${at}.roleFields.${pool}: element nie ma pola „${String(own)}”`);
+    }
   }
 }
 
@@ -252,6 +447,20 @@ export interface Site {
   screenCss(theme: Values, type: string, style?: SectionStyle): { vars: Record<string, string>; colors: Partial<Record<ColorRole, string>> };
   /** Tytuł karty, opis i ikona z ustawień strony; `pageTitle` — tytuł bieżącej podstrony („Koszyk · Sklep”). */
   head(settings?: Values | null, pageTitle?: string | null): SiteHead;
+  /** Biblioteka wariantów strony (`defineSite({ blocks })`) albo null. */
+  readonly blocks: BlockLibrary | null;
+  /**
+   * Wariant sekcji do narysowania: jest w bibliotece strony i ma tę samą rolę co sekcja. Inaczej null —
+   * sekcja rysuje się po swojemu.
+   */
+  sectionVariant(instance: Pick<SectionInstance, 'type' | 'variant'>): ResolvedVariant | null;
+  /** To samo dla ekranu (wariant z `screenVariants`). */
+  screenVariant(type: string, variant?: VariantValue | null): ResolvedVariant | null;
+  /**
+   * Cztery kolory elementu dla wariantu: kolory strony z pól wyglądu (mapa ról elementu), a na wierzchu
+   * własne kolory sekcji albo ekranu. Rola bez pola w wyglądzie ma wartość domyślną.
+   */
+  blockColors(theme: Values, element: { kind: 'section' | 'screen'; type: string }, style?: SectionStyle): BlockColors;
   /** Opis dla SMTailor: pola sekcji, ekranów i wyglądu, strony i ich sekcje na start. */
   manifest(): SiteManifest;
 }
@@ -288,6 +497,7 @@ export function defineSite(def: SiteDef): Site {
     if (!section.label) problems.push(`${at}: podaj label`);
     if (typeof section.render !== 'function' && typeof section.render !== 'object') problems.push(`${at}: podaj render (komponent React)`);
     checkFields(at, section.fields || {}, problems);
+    checkRole(at, section, problems);
     sections.set(section.type, section);
   }
 
@@ -301,7 +511,34 @@ export function defineSite(def: SiteDef): Site {
     if (screens.has(screen.type)) problems.push(`${at}: ekran jest zdefiniowany dwa razy`);
     if (!screen.label) problems.push(`${at}: podaj label`);
     checkFields(at, screen.fields || {}, problems);
+    checkRole(at, screen, problems);
+    if (screen.from !== undefined && (!TYPE_NAME.test(String(screen.from)) || screen.from === screen.type)) {
+      problems.push(`${at}.from: podaj dawną nazwę ekranu (małe litery, cyfry i myślniki), inną niż obecna`);
+    }
     screens.set(screen.type, screen);
+  }
+
+  // Biblioteka wariantów: tylko kształt — treść i wygląd wariantów są sprawą biblioteki.
+  const blocks = def.blocks ?? null;
+  if (blocks !== null) {
+    if (typeof blocks !== 'object' || Array.isArray(blocks)) problems.push('blocks: podaj bibliotekę wariantów { name, version, css, types } albo pomiń');
+    else {
+      if (!blocks.name || typeof blocks.name !== 'string') problems.push('blocks.name: podaj nazwę biblioteki');
+      if (!blocks.version || typeof blocks.version !== 'string') problems.push('blocks.version: podaj wersję biblioteki');
+      if (typeof blocks.css !== 'string') problems.push('blocks.css: podaj CSS wariantów (może być pusty)');
+      if (!blocks.types || typeof blocks.types !== 'object' || Array.isArray(blocks.types)) problems.push('blocks.types: podaj warianty { typ: { role, Component } }');
+      else {
+        for (const [type, block] of Object.entries(blocks.types)) {
+          const at = `blocks.types.${type}`;
+          if (!VARIANT_TYPE.test(type)) problems.push(`${at}: niepoprawna nazwa wariantu`);
+          if (!block || typeof block !== 'object') problems.push(`${at}: podaj { role, Component }`);
+          else {
+            if (!block.role || typeof block.role !== 'string') problems.push(`${at}.role: podaj rolę wariantu`);
+            if (!block.Component || (typeof block.Component !== 'function' && typeof block.Component !== 'object')) problems.push(`${at}.Component: podaj komponent React`);
+          }
+        }
+      }
+    }
   }
 
   const themeFields = def.theme?.fields || {};
@@ -405,23 +642,38 @@ export function defineSite(def: SiteDef): Site {
     const out: SectionInstance[] = [];
     for (const raw of stored.slice(0, MAX_SECTIONS)) {
       if (!raw || typeof raw !== 'object') continue;
-      const item = raw as { id?: unknown; type?: unknown; data?: unknown; hidden?: unknown; style?: unknown };
+      const item = raw as { id?: unknown; type?: unknown; data?: unknown; hidden?: unknown; style?: unknown; variant?: unknown };
       const section = typeof item.type === 'string' ? sections.get(item.type) : undefined;
       if (!section) continue;
       let id = typeof item.id === 'string' && SECTION_ID.test(item.id) ? item.id : `${section.type}-${out.length + 1}`;
       while (seen.has(id)) id = `${id}x`;
       seen.add(id);
       const style = sectionStyle(section, item.style);
+      const variant = cleanVariant(item.variant);
       out.push({
         id,
         type: section.type,
         data: sanitizeValues(section.fields, item.data),
         ...(item.hidden === true ? { hidden: true } : {}),
         ...(style ? { style } : {}),
+        ...(variant ? { variant } : {}),
       });
     }
     return out;
   };
+
+  // Wariant do narysowania: element ma rolę, biblioteka ma ten typ i jest on tej samej roli.
+  const usableVariant = (role: string | undefined, variant: VariantValue | null | undefined): ResolvedVariant | null => {
+    if (!role || !blocks || !variant) return null;
+    const block = Object.prototype.hasOwnProperty.call(blocks.types, variant.type) ? blocks.types[variant.type] : undefined;
+    if (!block || block.role !== role) return null;
+    const data = variant.data && Object.keys(variant.data).length ? variant.data : block.defaults ? block.defaults() : {};
+    return { type: variant.type, data, block };
+  };
+  const roleJson = (element: { role?: string; roleFields?: Record<string, string> }) => ({
+    ...(element.role ? { role: element.role } : {}),
+    ...(element.role && element.roleFields && Object.keys(element.roleFields).length ? { roleFields: { ...element.roleFields } } : {}),
+  });
 
   const site: Site = {
     name: def.name,
@@ -442,14 +694,23 @@ export function defineSite(def: SiteDef): Site {
         screens: {},
         screenStyles: {},
         settings: settingsFields ? sanitizeValues(settingsFields, raw.settings) : {},
+        screenVariants: {},
       };
+      const rawScreens: Record<string, unknown> = raw.screens && typeof raw.screens === 'object' ? raw.screens : {};
+      const rawStyles: Record<string, unknown> = raw.screenStyles && typeof raw.screenStyles === 'object' ? raw.screenStyles : {};
+      const rawVariants: Record<string, unknown> = raw.screenVariants && typeof raw.screenVariants === 'object' ? raw.screenVariants : {};
       for (const page of pages.values()) {
         if (page.sections) out.pages[page.id] = { sections: resolveSections(page, raw.pages?.[page.id]?.sections) };
       }
       for (const screen of screens.values()) {
-        out.screens[screen.type] = sanitizeValues(screen.fields, raw.screens?.[screen.type]);
-        const style = styleFor(screenMaps.get(screen.type) || EMPTY, raw.screenStyles?.[screen.type]);
+        // Ekran bez własnej zapisanej treści bierze ją spod dawnej nazwy (`from`), razem z kolorami.
+        const own = rawScreens[screen.type] !== undefined && rawScreens[screen.type] !== null;
+        const source = own || !screen.from ? screen.type : screen.from;
+        out.screens[screen.type] = sanitizeValues(screen.fields, rawScreens[source]);
+        const style = styleFor(screenMaps.get(screen.type) || EMPTY, rawStyles[source]);
         if (style) out.screenStyles[screen.type] = style;
+        const variant = cleanVariant(rawVariants[screen.type]);
+        if (variant) out.screenVariants[screen.type] = variant;
       }
       return out;
     },
@@ -466,6 +727,26 @@ export function defineSite(def: SiteDef): Site {
     },
     screenCss(theme, type, style) {
       return cssFor(theme, style, screenMaps.get(type) || EMPTY);
+    },
+    blocks,
+    sectionVariant(instance) {
+      return usableVariant(sections.get(instance?.type)?.role, instance?.variant);
+    },
+    screenVariant(type, variant) {
+      return usableVariant(screens.get(type)?.role, variant);
+    },
+    blockColors(theme, element, style) {
+      const own = (element.kind === 'section' ? sectionMaps.get(element.type) : screenMaps.get(element.type)) || EMPTY;
+      // Element bez własnych kolorów (`colors: false`) i tak dostaje kolory strony.
+      const map = hasRoles(own) ? own : sectionColors;
+      const set = styleFor(own, style)?.colors || {};
+      const out: BlockColors = { ...BLOCK_COLOR_DEFAULTS };
+      for (const role of COLOR_ROLES) {
+        const key = map[role];
+        const value = set[role] || safeColor(key ? theme?.[key] : undefined);
+        if (value) out[role] = value;
+      }
+      return out;
     },
     head(settings, pageTitle) {
       const values = settingsFields ? sanitizeValues(settingsFields, settings) : {};
@@ -490,6 +771,7 @@ export function defineSite(def: SiteDef): Site {
           app: Boolean(s.app),
           colors: hasRoles(sectionMaps.get(s.type)),
           ...(ownMap(s.colors) && hasRoles(sectionMaps.get(s.type)) ? { colorFields: ownMap(s.colors) } : {}),
+          ...roleJson(s),
           fields: fieldsJson(s.fields || {}),
           defaults: defaultValues(s.fields || {}),
         })),
@@ -500,6 +782,8 @@ export function defineSite(def: SiteDef): Site {
           global: Boolean(s.global),
           colors: hasRoles(screenMaps.get(s.type)),
           ...(ownMap(s.colors) && hasRoles(screenMaps.get(s.type)) ? { colorFields: ownMap(s.colors) } : {}),
+          ...roleJson(s),
+          ...(s.from ? { from: s.from } : {}),
           fields: fieldsJson(s.fields || {}),
           defaults: defaultValues(s.fields || {}),
         })),
@@ -512,6 +796,9 @@ export function defineSite(def: SiteDef): Site {
           ...(page.screen ? { screen: page.screen } : { sections: defaultSections(page) }),
           previewPath: page.previewPath || page.path,
         })),
+        ...(blocks
+          ? { blocks: { name: blocks.name, version: blocks.version, types: Object.entries(blocks.types).map(([type, block]) => ({ type, role: block.role })) } }
+          : {}),
       };
     },
   };

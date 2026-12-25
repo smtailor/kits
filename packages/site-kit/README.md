@@ -160,6 +160,109 @@ const layout = defineScreen({ type: 'layout', label: 'Menu i stopka', colors: { 
 Mapa łączy się z `theme.sectionColors` (ta sama składnia działa w `defineSection`); `colors: false` wyłącza kolory
 ekranu.
 
+## Role i warianty
+
+**Rola** mówi, po co element jest na stronie, niezależnie od tego, jak wygląda: nagłówek, baner, pytania i odpowiedzi,
+stopka. Sekcja albo ekran z rolą ma w SMTailor etykietę roli, a gdy strona podaje **bibliotekę wariantów**, można go
+tam zamienić na inny wygląd tej samej roli z edytora stron SMTailor („Zmień wygląd”).
+
+```js
+const hero = defineSection({
+  type: 'hero',
+  label: 'Baner',
+  role: 'hero',
+  // Pola puli roli → pola tej sekcji, gdy nazywają się inaczej (te same nazwy nie potrzebują wpisu).
+  roleFields: { headline: 'title', lead: 'text', primary: 'button' },
+  fields: { title: field.text('Nagłówek'), text: field.textarea('Opis'), button: field.link('Przycisk') },
+  render: Hero,
+});
+
+const header = defineScreen({ type: 'header', label: 'Nagłówek', global: true, role: 'header', roleFields: { brand: 'brandName' }, fields: { … } });
+```
+
+Role to klucze ze słownika SMTailor — lista `SECTION_ROLES`: `header`, `hero`, `promo`, `text`, `features`, `offer`,
+`gallery`, `stats`, `testimonials`, `faq`, `products`, `sale-products`, `product`, `product-search`,
+`product-filters`, `product-categories`, `product-page`, `cart`, `cart-button`, `delivery`, `legal`, `form`, `cta`,
+`map`, `contact`, `footer`. Nieznana rola albo `roleFields` wskazujące pole, którego element nie ma, to błąd opisu
+strony (`defineSite` go zgłasza). Po `roleFields` SMTailor przenosi treść elementu na wybrany wariant.
+
+### Biblioteka wariantów
+
+Wariantów site-kit nie zawiera. Aplikacja dostaje je jako osobną paczkę i podaje w opisie strony:
+
+```js
+import { blocks } from '…paczka wariantów…';
+
+export const site = defineSite({ name: 'Sklep', blocks, theme, sections, screens, pages });
+```
+
+```ts
+interface BlockLibrary {
+  name: string;
+  version: string;
+  css: string; // CSS wszystkich wariantów; trafia do <head> raz, gdy strona rysuje choć jeden wariant
+  types: Record<string, { role: string; name?: string; Component: ComponentType<BlockProps>; defaults?: () => Values }>;
+}
+interface BlockProps {
+  id: string; // id sekcji albo `screen-<rodzaj>`
+  data: Values; // treść wariantu z SMTailor
+  colors: { background: string; text: string; accent: string; surface: string };
+  context: BlockContext; // { preview, cart?, …dodatki aplikacji }
+}
+```
+
+Opis strony (`site.manifest()`) wymienia wtedy warianty, które strona umie narysować:
+`blocks: { name, version, types: [{ type, role }] }`.
+
+### Co się rysuje
+
+Wybrany wygląd jest w treści strony: przy sekcji `variant: { type, data }`, przy ekranie
+`screenVariants[rodzaj]: { type, data }`. Strona rysuje wariant tylko wtedy, gdy biblioteka ma ten `type` i jego rola
+jest równa roli elementu. W każdym innym razie (strona bez biblioteki, starsza paczka bez tego wariantu, inna rola)
+element rysuje się po swojemu, a zapisana treść wariantu zostaje nietknięta.
+
+- **Sekcje**: `Sections` samo rysuje wariant zamiast `render` sekcji.
+- **Ekrany**: `useScreenVariant(rodzaj)` zwraca gotowy element albo `null`:
+
+```jsx
+import { useEditable, useScreen, useScreenVariant } from '@smtailor/site-kit/react';
+
+function Header() {
+  const variant = useScreenVariant('header');
+  const texts = useScreen('header');
+  const area = useEditable({ kind: 'screen', screen: 'header' });
+  if (variant) return variant;
+  return <header {...area}>{texts.brandName}</header>;
+}
+```
+
+Element wariantu zaznacza się w podglądzie jak element z `useEditable`. **Kolory** wariantu to cztery role elementu
+(tło, tekst, akcent, karty): wartości z wyglądu strony przez `theme.sectionColors` albo własną mapę elementu,
+a na wierzchu własne kolory sekcji lub ekranu — „Kolory” w SMTailor działają na wariancie tak samo jak na zwykłym
+elemencie. Rola bez pola w wyglądzie ma wartość domyślną (`#ffffff`, `#111111`, `#111111`, `#f5f5f5`).
+
+**Odnośniki** `<a href="/…">` wewnątrz wariantu przechodzą przez `navigate` z `SiteProvider` — bez przeładowania
+strony (adresy innych stron, nowa karta i pliki do pobrania zostają przeglądarce). **Dodatki aplikacji**, np. koszyk
+do odnośnika w nagłówku, podaje `blockContext` — obiekt albo funkcja:
+
+```jsx
+<SiteProvider site={site} contentUrl={…} navigate={navigate} blockContext={{ cart: { count, href: '/koszyk' } }}>
+```
+
+Wariant, który się wysypie, nie zabiera strony: sekcja rysuje wtedy własny wygląd, ekran — nic.
+
+### Ekran rozdzielony na dwa
+
+Gdy ekran dzieli się na dwa (np. „Menu i stopka” na nagłówek i stopkę), nowe ekrany wskazują dawną nazwę:
+
+```js
+const header = defineScreen({ type: 'header', label: 'Nagłówek', role: 'header', from: 'layout', fields: { … } });
+const footer = defineScreen({ type: 'footer', label: 'Stopka', role: 'footer', from: 'layout', fields: { … } });
+```
+
+Dopóki nowy ekran nie ma własnej zapisanej treści, bierze wartości pól o tych samych kluczach (i własne kolory)
+z treści zapisanej pod dawną nazwą — opublikowana strona nie traci menu ani stopki. Pola zachowują więc swoje klucze.
+
 ## Sklep SMTailor
 
 Strona sprzedaje przez sklep SMTailor za pośrednictwem serwera aplikacji

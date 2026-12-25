@@ -1,6 +1,6 @@
 // Strona w przeglądarce: treść z aplikacji (opublikowana) albo z edytora SMTailor (podgląd szkicu).
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ResolvedContent, SectionInstance, Site, SiteContent, SiteHead, Values } from './define.js';
+import { Component, createContext, useCallback, useContext, useEffect, useInsertionEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react';
+import type { BlockColors, BlockContext, ResolvedContent, ResolvedVariant, SectionInstance, Site, SiteContent, SiteHead, Values } from './define.js';
 import {
   PREVIEW_PARAM,
   SITE_CONTRACT,
@@ -27,9 +27,16 @@ type SiteState = {
   mode: PreviewMode;
   /** Tytuł bieżącej podstrony do karty przeglądarki (usePageTitle). */
   setPageTitle: (title: string | null) => void;
+  /** Przejście w aplikacji (`navigate` z SiteProvider); false — strona nie podała nawigacji. */
+  go: (path: string) => boolean;
 };
 
 const SiteContext = createContext<SiteState | null>(null);
+
+/** Dodatki aplikacji dla wariantów z biblioteki: obiekt albo funkcja, która go zwraca przy rysowaniu. */
+export type BlockContextInput = Partial<BlockContext> | (() => Partial<BlockContext>);
+
+const BlockContextInputContext = createContext<BlockContextInput | undefined>(undefined);
 
 let previewFlag: boolean | null = null;
 
@@ -91,7 +98,23 @@ type Rect = { top: number; left: number; width: number; height: number };
 function rectOf(element: Element | null): Rect | null {
   if (!element || !element.isConnected) return null;
   const box = element.getBoundingClientRect();
-  if (!box.width && !box.height) return null;
+  if (!box.width && !box.height) {
+    // Opakowanie wariantu nie ma własnego pudełka (display: contents) — obrys jego dzieci.
+    let top = Infinity;
+    let left = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const child of Array.from(element.children)) {
+      const inner = child.getBoundingClientRect();
+      if (!inner.width && !inner.height) continue;
+      top = Math.min(top, inner.top);
+      left = Math.min(left, inner.left);
+      right = Math.max(right, inner.right);
+      bottom = Math.max(bottom, inner.bottom);
+    }
+    if (right <= left && bottom <= top) return null;
+    return { top: Math.round(top), left: Math.round(left), width: Math.round(right - left), height: Math.round(bottom - top) };
+  }
   return { top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width), height: Math.round(box.height) };
 }
 
@@ -270,10 +293,15 @@ export interface SiteProviderProps {
   fallback?: ReactNode;
   /** Po ilu ms pokazać treść domyślną, gdy aplikacja nie odpowiada. Domyślnie 2500. */
   timeoutMs?: number;
+  /**
+   * Dodatki aplikacji dla wariantów z biblioteki (`defineSite({ blocks })`), np. koszyk do odnośnika w nagłówku:
+   * `{ cart: { count, href: '/koszyk' } }`. Obiekt albo funkcja, która go zwraca.
+   */
+  blockContext?: BlockContextInput;
   children?: ReactNode;
 }
 
-export function SiteProvider({ site, contentUrl, location, navigate, fallback = null, timeoutMs = 2500, children }: SiteProviderProps) {
+export function SiteProvider({ site, contentUrl, location, navigate, fallback = null, timeoutMs = 2500, blockContext, children }: SiteProviderProps) {
   const preview = isPreview();
   const [raw, setRaw] = useState<SiteContent | null>(() => (preview ? null : readCache(site)));
   const [ready, setReady] = useState<boolean>(() => preview || !contentUrl || readCache(site) !== null);
@@ -415,8 +443,35 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
     };
   }, [site, content.theme]);
 
-  const value = useMemo<SiteState>(() => ({ site, content, preview, ready, mode, setPageTitle }), [site, content, preview, ready, mode]);
-  return <SiteContext.Provider value={value}>{ready ? children : fallback}</SiteContext.Provider>;
+  // Warianty z biblioteki: CSS biblioteki trafia do <head> dopiero, gdy strona rysuje choć jeden wariant.
+  const usesBlocks = useMemo(() => {
+    if (!site.blocks) return false;
+    if (Object.keys(content.screenVariants).some((type) => site.screenVariant(type, content.screenVariants[type]))) return true;
+    return Object.values(content.pages).some((page) => page.sections.some((section) => section.variant && site.sectionVariant(section)));
+  }, [site, content]);
+  useInsertionEffect(() => {
+    const library = site.blocks;
+    if (!usesBlocks || !library || !library.css || typeof document === 'undefined') return undefined;
+    const style = document.createElement('style');
+    style.setAttribute('data-smtailor-blocks', `${library.name}@${library.version}`);
+    style.textContent = library.css;
+    document.head.appendChild(style);
+    return () => style.remove();
+  }, [site, usesBlocks]);
+
+  const go = useCallback((path: string) => {
+    const run = navigateRef.current;
+    if (!run) return false;
+    run(path);
+    return true;
+  }, []);
+
+  const value = useMemo<SiteState>(() => ({ site, content, preview, ready, mode, setPageTitle, go }), [site, content, preview, ready, mode, go]);
+  return (
+    <SiteContext.Provider value={value}>
+      <BlockContextInputContext.Provider value={blockContext}>{ready ? children : fallback}</BlockContextInputContext.Provider>
+    </SiteContext.Provider>
+  );
 }
 
 function useSiteState(): SiteState {
@@ -521,10 +576,106 @@ export function useEditable(target: PreviewTarget | null | undefined, label?: st
   return { ...colors, 'data-smtailor-area': targetKey(target), 'data-smtailor-label': label || targetLabel(site, target) };
 }
 
+/**
+ * Adres do przejścia w aplikacji dla odnośnika z wariantu: ścieżka tej samej strony (`/koszyk`, także pełny
+ * adres z tym samym początkiem). null — odnośnik zostaje przeglądarce (inna strona, nowa karta, kotwica, plik).
+ */
+export function blockLinkPath(link: { href?: string | null; target?: string | null; download?: boolean }, origin = ''): string | null {
+  const href = String(link.href || '').trim();
+  if (!href || link.download) return null;
+  if (link.target && link.target !== '_self') return null;
+  if (href.startsWith('/') && !href.startsWith('//')) return href;
+  if (origin && href.startsWith(`${origin}/`)) return href.slice(origin.length);
+  return null;
+}
+
+/** Kliknięcie odnośnika wewnątrz wariantu: przejście przez `navigate` aplikacji, bez przeładowania strony. */
+function useBlockClick() {
+  const { go } = useSiteState();
+  return useCallback(
+    (event: ReactMouseEvent<HTMLElement>) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target as Element | null;
+      const link = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
+      if (!link) return;
+      const path = blockLinkPath(
+        { href: link.getAttribute('href'), target: link.getAttribute('target'), download: link.hasAttribute('download') },
+        typeof window === 'undefined' ? '' : window.location.origin,
+      );
+      if (path && go(path)) event.preventDefault();
+    },
+    [go],
+  );
+}
+
+/** Wariant, który się wysypał, nie może zabrać całej strony: zamiast niego `fallback` (własny wygląd albo nic). */
+class BlockBoundary extends Component<{ fallback: ReactNode; children?: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    console.error('[smtailor] wariant z biblioteki nie narysował się:', error);
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+function BlockView({ id, variant, colors }: { id: string; variant: ResolvedVariant; colors: BlockColors }) {
+  const { preview } = useSiteState();
+  const input = useContext(BlockContextInputContext);
+  const extra = typeof input === 'function' ? input() : input;
+  const context: BlockContext = { ...(extra && typeof extra === 'object' ? extra : {}), preview };
+  const Block = variant.block.Component;
+  return <Block id={id} data={variant.data} colors={colors} context={context} />;
+}
+
+/**
+ * Wygląd ekranu wybrany w SMTailor z biblioteki wariantów („Zmień wygląd”) — gotowy element albo `null`,
+ * gdy ekran rysuje się po swojemu (nie ma roli, strona nie ma biblioteki albo nic nie wybrano).
+ *
+ * ```jsx
+ * function Header() {
+ *   const variant = useScreenVariant('header');
+ *   if (variant) return variant;
+ *   return <header>…własny nagłówek…</header>;
+ * }
+ * ```
+ *
+ * Element wariantu da się zaznaczyć w podglądzie jak element z `useEditable`. Odnośniki `/…` w wariancie
+ * przechodzą przez `navigate` z `SiteProvider`, a koszyk i inne dodatki aplikacji idą przez `blockContext`.
+ */
+export function useScreenVariant(type: string, label?: string): ReactElement | null {
+  const { site, content, preview } = useSiteState();
+  const def = site.screen(type);
+  if (!def) throw new Error(`Nie ma ekranu „${type}” w opisie strony.`);
+  const stored = content.screenVariants[type];
+  const style = content.screenStyles[type];
+  const variant = useMemo(() => site.screenVariant(type, stored), [site, type, stored]);
+  const colors = useMemo(() => site.blockColors(content.theme, { kind: 'screen', type }, style), [site, content.theme, type, style]);
+  const onClick = useBlockClick();
+  if (!variant) return null;
+  const area = preview ? { 'data-smtailor-area': targetKey({ kind: 'screen', screen: type }), 'data-smtailor-label': label || def.label } : {};
+  return (
+    <div className="smtailor-block" data-block-type={variant.type} style={{ display: 'contents' }} {...area} onClick={onClick}>
+      <BlockBoundary key={variant.type} fallback={null}>
+        <BlockView id={`screen-${type}`} variant={variant} colors={colors} />
+      </BlockBoundary>
+    </div>
+  );
+}
+
 function SectionView({ page, instance }: { page: string; instance: SectionInstance }) {
   const { site, preview, content } = useSiteState();
   const def = site.section(instance.type);
   const look = useMemo(() => site.sectionCss(content.theme, instance.style, instance.type), [site, content.theme, instance.style, instance.type]);
+  const variant = useMemo(() => site.sectionVariant(instance), [site, instance]);
+  const blockColors = useMemo(
+    () => (variant ? site.blockColors(content.theme, { kind: 'section', type: instance.type }, instance.style) : null),
+    [site, variant, content.theme, instance.type, instance.style],
+  );
+  const onBlockClick = useBlockClick();
   if (!def) return null;
   const Render = def.render;
   const previewProps = preview
@@ -534,6 +685,17 @@ function SectionView({ page, instance }: { page: string; instance: SectionInstan
         ...(instance.hidden ? { 'data-smtailor-hidden': '' } : {}),
       }
     : {};
+  const own = <Render id={instance.id} data={instance.data} page={page} preview={preview} />;
+  // Wygląd z biblioteki wybrany w SMTailor: wariant rysuje się zamiast komponentu sekcji i sam bierze kolory.
+  if (variant && blockColors) {
+    return (
+      <div className="smtailor-section" data-section-type={instance.type} data-block-type={variant.type} {...previewProps} onClick={onBlockClick}>
+        <BlockBoundary key={variant.type} fallback={own}>
+          <BlockView id={instance.id} variant={variant} colors={blockColors} />
+        </BlockBoundary>
+      </div>
+    );
+  }
   return (
     <div
       className="smtailor-section"
@@ -541,7 +703,7 @@ function SectionView({ page, instance }: { page: string; instance: SectionInstan
       {...colorProps(look)}
       {...previewProps}
     >
-      <Render id={instance.id} data={instance.data} page={page} preview={preview} />
+      {own}
     </div>
   );
 }

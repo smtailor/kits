@@ -1,6 +1,6 @@
 {
   "name": "@smtailor/site-kit",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Front aplikacji w SMTailor: sekcje i ekrany z polami do edycji, wygląd (kolory, czcionki, logo) i podgląd na żywo w edytorze SMTailor.",
   "license": "MIT",
   "author": "SMTailor",
