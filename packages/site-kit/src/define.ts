@@ -185,8 +185,8 @@ export interface ScreenDef {
   roleFields?: Record<string, string>;
   /**
    * Dawna nazwa ekranu, po którym ten przejął pola (np. „Menu i stopka” rozdzielone na nagłówek i stopkę).
-   * Dopóki ekran nie ma własnej zapisanej treści, bierze wartości pól o tych samych kluczach (i kolory)
-   * z treści zapisanej pod dawną nazwą — opublikowana strona nie traci treści po zmianie w kodzie.
+   * Dopóki ekran nie ma własnej zapisanej treści, bierze wartości pól o tych samych kluczach z treści zapisanej
+   * pod dawną nazwą (a kolory — gdy nie ma też własnych) — opublikowana strona nie traci treści po zmianie w kodzie.
    */
   from?: string;
   fields: FieldMap;
@@ -703,11 +703,11 @@ export function defineSite(def: SiteDef): Site {
         if (page.sections) out.pages[page.id] = { sections: resolveSections(page, raw.pages?.[page.id]?.sections) };
       }
       for (const screen of screens.values()) {
-        // Ekran bez własnej zapisanej treści bierze ją spod dawnej nazwy (`from`), razem z kolorami.
-        const own = rawScreens[screen.type] !== undefined && rawScreens[screen.type] !== null;
-        const source = own || !screen.from ? screen.type : screen.from;
-        out.screens[screen.type] = sanitizeValues(screen.fields, rawScreens[source]);
-        const style = styleFor(screenMaps.get(screen.type) || EMPTY, rawStyles[source]);
+        // Ekran bez własnej zapisanej treści bierze ją spod dawnej nazwy (`from`); kolory też, gdy nie ma własnych.
+        const has = (bag: Record<string, unknown>) => bag[screen.type] !== undefined && bag[screen.type] !== null;
+        const own = has(rawScreens) || !screen.from;
+        out.screens[screen.type] = sanitizeValues(screen.fields, rawScreens[own ? screen.type : screen.from!]);
+        const style = styleFor(screenMaps.get(screen.type) || EMPTY, rawStyles[own || has(rawStyles) ? screen.type : screen.from!]);
         if (style) out.screenStyles[screen.type] = style;
         const variant = cleanVariant(rawVariants[screen.type]);
         if (variant) out.screenVariants[screen.type] = variant;

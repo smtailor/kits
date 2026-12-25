@@ -260,8 +260,9 @@ const header = defineScreen({ type: 'header', label: 'Nagłówek', role: 'header
 const footer = defineScreen({ type: 'footer', label: 'Stopka', role: 'footer', from: 'layout', fields: { … } });
 ```
 
-Dopóki nowy ekran nie ma własnej zapisanej treści, bierze wartości pól o tych samych kluczach (i własne kolory)
-z treści zapisanej pod dawną nazwą — opublikowana strona nie traci menu ani stopki. Pola zachowują więc swoje klucze.
+Dopóki nowy ekran nie ma własnej zapisanej treści, bierze wartości pól o tych samych kluczach z treści zapisanej pod
+dawną nazwą (a własne kolory — gdy nie ma też swoich) — opublikowana strona nie traci menu ani stopki. Pola zachowują
+więc swoje klucze. Opis strony podaje `from` przy ekranie, żeby edytor wczytał starą treść tak samo.
 
 ## Sklep SMTailor
 

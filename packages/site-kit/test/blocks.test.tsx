@@ -346,6 +346,14 @@ test('ekran po rozdzieleniu: treść spod dawnej nazwy, dopóki nie ma własnej'
   assert.equal(mixed.screens.footer.footerText, '© PlayAgain');
   assert.deepEqual(mixed.screenStyles.header, { colors: { text: '#ffffff' } });
   assert.deepEqual(mixed.screenStyles.footer, { colors: { background: '#000000' } });
+  // Własne kolory bez własnej treści (kolory ustawione zaraz po rozdzieleniu): treść dalej ze starego ekranu.
+  const styled = split.resolve({ ...old, screenStyles: { ...old.screenStyles, header: { colors: { background: '#123456' } } } });
+  assert.equal(styled.screens.header.brandName, 'PlayAgain');
+  assert.deepEqual(styled.screenStyles.header, { colors: { background: '#123456' } });
+  // Własna treść bez własnych kolorów: stare kolory już nie wracają (klient mógł je zdjąć).
+  const cleared = split.resolve({ ...old, screens: { ...old.screens, footer: { footerText: 'Nowa stopka' } } });
+  assert.equal(cleared.screenStyles.footer, undefined);
+  assert.deepEqual(cleared.screenStyles.header, { colors: { background: '#000000' } });
   // Bez żadnego zapisu: wartości na start.
   assert.equal(split.resolve(null).screens.header.brandName, 'Sklep');
 });
