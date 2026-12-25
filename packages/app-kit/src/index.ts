@@ -41,6 +41,7 @@ export {
   type PriceRounding,
   type Grosze,
 } from './shop';
+export { KitForms, type KitFormsOptions, type FormsRouterOptions } from './forms';
 export { KitShop, pushSummary, type KitShopOptions, type CostItem, type PricingOptions, type PushResult } from './shop-kit';
 export { bodyHash } from './smtailor';
 export { SITE_CONTRACT, checkSiteContent, type SiteOptions } from './site';

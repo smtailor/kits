@@ -387,6 +387,25 @@ await kit.shop.pushPrices();
   - Zwrócony tekst trafia do odpowiedzi (`notice`) i do dziennika.
 - `shop: false` wyłącza sklep. Do testów: `shop: { apiUrl, key }`.
 
+## Formularze SMTailor (`kit.forms`)
+
+Właściciel układa formularze w SMTailor (zakładka „Formularze” strony aplikacji): pola, powiadomienia, ochrona
+przed spamem. Tam też czyta zgłoszenia. Aplikacja nie buduje własnego formularza kontaktowego ani skrzynki.
+
+```js
+app.set('trust proxy', 1); // za Coolify/Traefikiem — żeby limity zgłoszeń liczyły się na odwiedzającego
+app.use('/api/forms', kit.forms.router());
+```
+
+- Router ma trzy trasy: `GET /:formId` (definicja), `GET /:formId/token` i `POST /:formId/submit` (JSON albo
+  multipart z załącznikami). Przekazuje je do SMTailor z adresem odwiedzającego.
+- Nie potrzeba żadnego klucza: wystarczą `SMTAILOR_API_URL` i `SMTAILOR_PROJECT_ID`, które wpisuje platforma.
+- Na stronie formularz rysuje wygląd roli `form` z `@smtailor/site-blocks` (≥ 0.3). Element strony dostaje
+  `role: 'form'`, a strona podaje adres routera: `<SiteProvider blockContext={{ formsUrl: `${API_URL}/api/forms` }}>`.
+  Właściciel wybiera wygląd i formularz w edytorze strony („Zmień wygląd”).
+- Gdy API jest pod innym adresem niż strona, router musi być objęty CORS aplikacji (jak reszta API strony).
+- Do testów: `forms: { apiUrl, projectId }`.
+
 ## Bezpieczeństwo
 
 - **Sesje.** Sesja to losowy token w ciasteczku `HttpOnly; SameSite=Strict` (z `Secure` za HTTPS). W bazie zapisywany jest tylko jego skrót. Wygasa po 12 godzinach (`sessionHours`).

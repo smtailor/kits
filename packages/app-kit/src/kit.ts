@@ -16,6 +16,7 @@ import { allowed, type Actor, type Ctx, type JobHandle, type Level, type Logger 
 import { describeEnv, platformEnv, type EnvSpecMap, type EnvValues } from './env';
 import { SmtailorPasses, safeSmtailorUrl, type SmtailorOptions } from './smtailor';
 import { SITE_CONTRACT, SiteStore, type SiteOptions } from './site';
+import { KitForms, type KitFormsOptions } from './forms';
 import { KitShop, type KitShopOptions } from './shop-kit';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -60,6 +61,8 @@ export interface KitOptions {
    * także odbiór powiadomień o zamówieniach (POST /smtailor/shop/events).
    */
   shop?: false | KitShopOptions;
+  /** Formularze SMTailor na stronie (`kit.forms`): domyślnie z SMTAILOR_API_URL i SMTAILOR_PROJECT_ID. */
+  forms?: KitFormsOptions;
   logger?: Logger;
 }
 
@@ -123,6 +126,8 @@ export class Kit {
   private readonly site: SiteStore | null;
   /** Sklep SMTailor: klient API, pośrednik sprzedaży, powiadomienia o zamówieniach i ceny z kosztów. */
   readonly shop: KitShop;
+  /** Formularze SMTailor na stronie aplikacji: pośrednik definicji, tokenu i zgłoszeń. */
+  readonly forms: KitForms;
   private readonly resourceDefs = new Map<string, ResourceDef>();
   private readonly resources = new Map<string, NormalizedResource>();
   private readonly problems: string[] = [];
@@ -148,6 +153,9 @@ export class Kit {
     this.passes = this.createPasses();
     this.site = options.site ? new SiteStore(() => this.models, () => this.audit, options.site === true ? {} : options.site) : null;
     this.shop = new KitShop(options.shop ?? {}, platformEnv(), () => this.models, this.settingsStore, () => this.passes, () => this.express, this.logger);
+    // Adres SMTailor i identyfikator aplikacji: z `forms`, z `smtailor` albo ze zmiennych platformy.
+    const linked = options.smtailor && typeof options.smtailor === 'object' ? options.smtailor : {};
+    this.forms = new KitForms({ ...linked, ...(options.forms ?? {}) }, platformEnv(), () => this.express, this.logger);
   }
 
   private createPasses(): SmtailorPasses | null {
@@ -311,6 +319,8 @@ export class Kit {
       ...(this.site ? { site: { contract: SITE_CONTRACT } } : {}),
       // Sklep SMTailor: czy aplikacja ma klucz i czy odbiera powiadomienia o zamówieniach.
       shop: { connected: this.options.shop !== false && this.shop.configured, events: this.options.shop !== false && Boolean(this.passes) },
+      // Formularze SMTailor: czy aplikacja umie przekazać zgłoszenia ze strony.
+      forms: { connected: this.forms.configured },
     };
   }
 
