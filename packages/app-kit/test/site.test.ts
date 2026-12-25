@@ -10,10 +10,25 @@ let db: MongoMemoryServer;
 let api: TestClient;
 let plain: TestClient;
 const quiet = { info() {}, warn() {}, error() {} };
+const published: number[] = [];
+const publishedVersions = () => [...published];
 
 before(async () => {
   db = await startDb();
-  const kit = smtailor({ mongoose, express, accounts: false, authenticate: testAuth, logger: quiet, site: { publish: 'owner' } });
+  const kit = smtailor({
+    mongoose,
+    express,
+    accounts: false,
+    authenticate: testAuth,
+    logger: quiet,
+    site: {
+      publish: 'owner',
+      onPublish: (info) => {
+        published.push(info.version);
+        throw new Error('błąd w onPublish nie psuje publikacji');
+      },
+    },
+  });
   const app = express();
   app.use('/smtailor', kit.router());
   api = await serve(app);
@@ -75,6 +90,8 @@ test('szkic, konflikt, publikacja, odrzucenie zmian, dziennik', async () => {
   const published = await api.request('POST', '/smtailor/admin/_site/publish', {}, asOwner);
   assert.equal(published.status, 200, JSON.stringify(published.body));
   assert.equal(published.body.version, 1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(publishedVersions(), [1]);
   const pub = await api.request('GET', '/smtailor/site');
   assert.equal(pub.body.content.pages.start.sections[0].data.title, 'B');
   assert.equal(pub.body.version, 1);

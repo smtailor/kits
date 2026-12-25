@@ -437,4 +437,8 @@ MIT
 | `POST /smtailor/admin/_site/discard` | edycja | powrót szkicu do treści opublikowanej |
 
 Treść leży w kolekcji `smtailor_site`. Publikacja i odrzucenie zmian trafiają do dziennika zmian (`_site`).
-Szkic to JSON do 512 KB; typy pól sprawdza site-kit przy wyświetlaniu.
+Szkic to JSON do 2 MB (strona z wersjami językowymi trzyma treść każdego języka osobno); typy pól sprawdza
+site-kit przy wyświetlaniu.
+
+`site: { onPublish: ({ version, publishedAt }) => … }` — funkcja wywoływana po każdej publikacji, np. żeby strona
+rysowana na serwerze odświeżyła gotowe podstrony. Publikacja nie czeka na jej wynik; błąd trafia do logu.

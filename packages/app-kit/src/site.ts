@@ -9,6 +9,11 @@ export const SITE_CONTRACT = 'smtailor.site/1';
 export interface SiteOptions {
   /** Od jakiego poziomu można publikować. Domyślnie „edit” (ci sami, którzy edytują szkic). */
   publish?: Exclude<Level, 'view'>;
+  /**
+   * Wywoływane po każdej publikacji (0.7.2), np. żeby strona rysowana na serwerze odświeżyła gotowe podstrony.
+   * Publikacja nie czeka na wynik i nie psuje się, gdy funkcja rzuci błąd (błąd trafia do logu).
+   */
+  onPublish?: (info: { version: number; publishedAt: Date }) => void | Promise<void>;
 }
 
 const DOC_ID = 'site';
@@ -150,6 +155,12 @@ export class SiteStore {
     );
     if (!updated) throw new KitError(409, 'SITE_CONFLICT', 'Szkic zmienił się w trakcie publikacji. Spróbuj jeszcze raz.');
     await this.audit().write({ ctx, resource: '_site', recordId: DOC_ID, recordTitle: 'Strona', op: 'publish', message: `Wersja ${updated.version}` });
+    if (this.options.onPublish) {
+      const hook = this.options.onPublish;
+      Promise.resolve()
+        .then(() => hook({ version: updated.version, publishedAt: now }))
+        .catch((error) => console.error('[smtailor] site.onPublish:', error instanceof Error ? error.message : error));
+    }
     return { version: updated.version, revision: updated.revision, publishedAt: now };
   }
 
