@@ -91,6 +91,11 @@ export function changedValues(fields: Field[], form: FormState, original: Record
   return out;
 }
 
+/** Szkic formularza dla podpowiedzi na żywo: wszystkie pola, puste też (żeby było widać, co wyczyszczono). */
+export function draftValues(fields: Field[], form: FormState): Record<string, unknown> {
+  return Object.fromEntries(fields.map((field) => [field.key, fromForm(field, form[field.key])]));
+}
+
 export function formPayload(fields: Field[], form: FormState): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const field of fields) {
@@ -106,6 +111,8 @@ interface InputProps {
   value: FormValue | undefined;
   onChange: (value: FormValue) => void;
   error?: string;
+  /** Podpowiedź na żywo od aplikacji (np. cena wybranej pozycji): pod polem, nad tekstem pomocy. */
+  hint?: string;
   /** Wszystkie błędy formularza: lista bierze z nich błędy pól wierszy (`pole.numer.podpole`). */
   errors?: Record<string, string>;
   disabled?: boolean;
@@ -113,11 +120,12 @@ interface InputProps {
   refs?: Refs;
 }
 
-export function FieldInput({ field, value, onChange, error, errors, disabled, autoFocus, refs }: InputProps) {
+export function FieldInput({ field, value, onChange, error, hint, errors, disabled, autoFocus, refs }: InputProps) {
   const id = useId();
   const helpId = `${id}-help`;
+  const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
-  const described = [field.help ? helpId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined;
+  const described = [hint ? hintId : '', field.help ? helpId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined;
   const common = {
     id,
     disabled,
@@ -214,6 +222,11 @@ export function FieldInput({ field, value, onChange, error, errors, disabled, au
         </label>
       )}
       {control}
+      {hint ? (
+        <p className="field-hint" id={hintId} aria-live="polite">
+          {hint}
+        </p>
+      ) : null}
       {field.help || field.type === 'tags' ? (
         <p className="field-help" id={helpId}>
           {field.help ?? 'Każda pozycja w osobnej linii.'}

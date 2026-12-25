@@ -188,6 +188,7 @@ kit.defineResource('nazwa', {
   access: { read: 'view', create: 'edit', update: 'edit', delete: 'edit' }, // poziom, true/false albo (ctx, rekord) => bool
   defaults: { … },               // wartości startowe nowego rekordu (też funkcja ctx => …); panel pokazuje je w formularzu „Dodaj”
   hooks: { beforeSave, afterSave, beforeDelete, afterDelete },
+  hints: (wartości, ctx, rekord) => ({ pole: 'tekst' }), // podpowiedzi na żywo w formularzu (niżej)
   actions: { … },
   views: { … },                  // zakładki na stronie rekordu (niżej)
   menu: { group: 'Sprzedaż', order: 10, hidden: false },
@@ -195,6 +196,21 @@ kit.defineResource('nazwa', {
 ```
 
 **Hooki.** `beforeSave(zmiany, ctx, rekord | null)` może zmienić `zmiany` albo przerwać zapis przez `throw kit.userError('Komunikat', { pole: 'Błąd przy polu' })`. Komunikat zobaczy osoba w panelu.
+
+**Podpowiedzi na żywo (`hints`).** Krótki tekst pod polem formularza, liczony z tego, co jest teraz wpisane — zanim osoba zapisze. Na przykład cena wybranej części albo suma liczona z kilku pól:
+
+```js
+hints: async (values, ctx, record) => {
+  // values: szkic formularza (tylko pola, które osoba może zmienić); record: zapisany rekord albo null przy dodawaniu
+  const part = values.part ? await Part.findById(values.part).lean() : null;
+  return {
+    part: part ? `${part.price} zł` : null,
+    pricingMode: part ? `Cena teraz: ${part.price + (values.surcharge || 0)} zł` : 'Wybierz część, żeby zobaczyć cenę.',
+  };
+},
+```
+
+Panel pyta po otwarciu formularza i chwilę po każdej zmianie (`POST /admin/:zasób/_hints`). Szkic nie jest sprawdzany jak przy zapisie: puste pole wymagane ma wartość `null`, a pole z wartością nie do odczytania jest pomijane — weź je wtedy z `record`. Tekst ma najwyżej 300 znaków i trafia tylko pod pola opisane w `fields`. Podpowiedź niczego nie blokuje: błąd funkcji trafia do logu, a formularz działa dalej bez podpowiedzi. Do sprawdzania danych służy `beforeSave`.
 
 **Gdzie to naprawić (`fix`).** Błąd może wskazać miejsce, w którym da się usunąć jego przyczynę. SMTailor pokaże wtedy przy komunikacie przycisk (także przy zadaniu w tle, które się nie udało):
 
@@ -392,6 +408,7 @@ await kit.shop.pushPrices();
 | `POST /admin/:zasób/:id/actions/:akcja`           | akcja na rekordzie                          |
 | `POST /admin/:zasób/_actions/:akcja`              | akcja zbiorcza (`ids`) albo globalna        |
 | `GET /admin/:zasób/_lookup`                       | wybór rekordu dla pola `ref`                |
+| `POST /admin/:zasób/_hints`                       | podpowiedzi formularza: `{ values, id? }` → `{ hints: { pole: tekst } }` |
 | `GET /admin/:zasób/:id/views/:zakładka`           | dane wykresu albo tabeli zakładki           |
 | `GET /admin/:zasób/_jobs?active=1`                | zadania w tle zasobu (trwające)             |
 | `GET /admin/_jobs/:id`, `POST /admin/_jobs/:id/cancel` | stan zadania, przerwanie               |

@@ -38,6 +38,9 @@ function plain(doc: any): any {
   return typeof doc.toObject === 'function' ? doc.toObject({ depopulate: true }) : doc;
 }
 
+/** Najdłuższa podpowiedź pod polem formularza. */
+const HINT_MAX = 300;
+
 /** Operacje na zasobach: lista, szczegóły, zapis, kosz i akcje. Każda sprawdza uprawnienia i pisze do dziennika. */
 export class ResourceService {
   constructor(
@@ -371,6 +374,56 @@ export class ResourceService {
 
     if (Object.keys(problems).length) throw validationError(problems);
     return changes;
+  }
+
+  /**
+   * Podpowiedzi na żywo w formularzu (`hints` zasobu). Treść: `{ values, id? }` — szkic formularza i numer
+   * edytowanego rekordu. Szkic nie jest sprawdzany jak przy zapisie: puste pole wymagane to `null`,
+   * pole z wartością, której nie da się odczytać, jest pomijane. Funkcja aplikacji nie może wywrócić formularza.
+   */
+  async hints(name: string, body: unknown, ctx: Ctx): Promise<{ hints: Record<string, string> }> {
+    const resource = this.resource(name, ctx);
+    const input = isPlainObject(body) ? body : {};
+    const id = typeof input.id === 'string' && input.id ? input.id : null;
+    let record: unknown = null;
+    if (id) {
+      record = await this.findOne(resource, id, ctx);
+      if (this.isDeleted(resource, record) || !this.can(resource, 'update', ctx, record)) throw forbidden('Nie możesz edytować tego rekordu.');
+    } else if (!this.can(resource, 'create', ctx)) {
+      throw forbidden('Nie możesz dodawać rekordów w tej zakładce.');
+    }
+    const fn = resource.def.hints;
+    if (typeof fn !== 'function') return { hints: {} };
+
+    const values: Record<string, unknown> = {};
+    for (const [key, raw] of Object.entries(isPlainObject(input.values) ? input.values : {})) {
+      const field = resource.fields.get(key);
+      if (!field || field.readOnly || (id && field.createOnly)) continue;
+      try {
+        values[key] = coerceValue(field, raw);
+      } catch (error) {
+        if (!(error instanceof FieldProblem)) throw error;
+        if (raw === null || raw === '' || (Array.isArray(raw) && !raw.length)) values[key] = null;
+      }
+    }
+
+    let result: unknown;
+    try {
+      result = await fn(values, ctx, record);
+    } catch (error) {
+      console.error(`[smtailor] podpowiedzi formularza „${resource.name}”:`, error);
+      return { hints: {} };
+    }
+    const hints: Record<string, string> = {};
+    if (isPlainObject(result)) {
+      for (const [key, text] of Object.entries(result)) {
+        if (!resource.fields.has(key) || typeof text !== 'string') continue;
+        // Jedna linia; twarde spacje zostają (kwoty typu „3 071 zł” nie łamią się w połowie).
+        const clean = text.replace(/[\t\n\r\f\v ]+/g, ' ').trim().slice(0, HINT_MAX);
+        if (clean) hints[key] = clean;
+      }
+    }
+    return { hints };
   }
 
   async create(name: string, body: unknown, ctx: Ctx) {

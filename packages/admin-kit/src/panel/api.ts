@@ -80,6 +80,9 @@ export function createApi(base: string, options: ApiOptions = {}) {
     list: (resource: string, query: string) => request<ListResponse>('GET', `/admin/${enc(resource)}${query}`),
     lookup: (resource: string, query: string) => request<{ items: { id: string; title: string }[] }>('GET', `/admin/${enc(resource)}/_lookup${query}`),
     get: (resource: string, id: string) => request<Detail>('GET', `/admin/${enc(resource)}/${enc(id)}`),
+    /** Podpowiedzi na żywo pod polami formularza: szkic wartości i numer edytowanego rekordu. */
+    hints: (resource: string, values: Record<string, unknown>, id?: string) =>
+      request<{ hints: Record<string, string> }>('POST', `/admin/${enc(resource)}/_hints`, { values, ...(id ? { id } : {}) }),
     create: (resource: string, values: Record<string, unknown>) => request<Detail>('POST', `/admin/${enc(resource)}`, values),
     update: (resource: string, id: string, values: Record<string, unknown>) => request<Detail>('PATCH', `/admin/${enc(resource)}/${enc(id)}`, values),
     remove: (resource: string, id: string) => request<{ ok: true; trashed: boolean }>('DELETE', `/admin/${enc(resource)}/${enc(id)}`),

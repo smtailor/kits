@@ -3,7 +3,7 @@ export { userError, KitError, DefinitionError } from './errors';
 export type { ErrorFix, UserErrorOptions } from './errors';
 export { SmtailorPasses, type SmtailorOptions, type SmtailorPass } from './smtailor';
 export type { FieldDef, FieldType, SelectOptions } from './fields';
-export type { ResourceDef, ActionDef, ActionResult, ResourceHooks, NamedFilterDef, Where, ViewDef, ChartData, TableData, PanelLink } from './resource';
+export type { ResourceDef, ActionDef, ActionResult, ResourceHooks, FormHints, NamedFilterDef, Where, ViewDef, ChartData, TableData, PanelLink } from './resource';
 export type { PublicJob, JobStatus } from './jobs';
 export type { SettingsDef, SettingsChangeHandler } from './settings';
 export {

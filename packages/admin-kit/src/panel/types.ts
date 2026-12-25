@@ -124,6 +124,8 @@ export interface ResourceMeta {
   actions: ActionMeta[];
   /** Zakładki na stronie rekordu (starsze app-kit ich nie podają). */
   views?: ViewMeta[];
+  /** Zasób liczy podpowiedzi na żywo do formularza (`POST …/_hints`). */
+  hints?: boolean;
   can: { create: boolean; update: boolean; delete: boolean };
   menu: { group?: string; order: number; hidden: boolean };
 }
