@@ -56,9 +56,13 @@ export const site = defineSite({
 });
 ```
 
-Pola (`field.*`): `text`, `textarea`, `image` (`{ url, alt }`, zdjęcie z Multimediów SMTailor), `link` (`{ label, href }`),
+Pola (`field.*`): `text`, `textarea`, `image` (`{ url, alt }`, zdjęcie z Multimediów SMTailor), `link` (`{ label, href, bg?, fg? }`),
 `href`, `toggle`, `color` (`#rrggbb` albo pusty), `select`, `list` (pozycje z własnymi polami). Każde pole ma `default`.
 Wartości z SMTailor są sprowadzane do typu pola, a adresy odnośników i zdjęć są sprawdzane (bez `javascript:` itp.).
+
+Przy każdym polu `link` edytor SMTailor pozwala ustawić „Kolory przycisku” (`bg`, `fg`). Nałóż je na swój przycisk przez
+`buttonStyle`: `<a href={link.href} className="button" style={buttonStyle(link)}>{link.label}</a>` — bez własnych kolorów
+zwraca `undefined` i przycisk zostaje przy wyglądzie strony. Przycisk bez tego stylu ignoruje kolory ustawione w edytorze.
 
 `defineSite` sprawdza opis i rzuca `SiteDefinitionError` z listą problemów (zła nazwa, nieznana sekcja, zła wartość domyślna…).
 

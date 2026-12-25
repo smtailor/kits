@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { defineScreen, defineSection, defineSite, defineTheme, field, fill, KIT_VERSION, lines, originAllowed, paragraphs, safeHref, SiteDefinitionError } from '../src/index.js';
+import { buttonStyle, defineScreen, defineSection, defineSite, defineTheme, field, fill, KIT_VERSION, lines, originAllowed, paragraphs, safeHref, SiteDefinitionError } from '../src/index.js';
 
 const Text = () => null;
 
@@ -161,6 +161,10 @@ test('pomocnicze: fill, paragraphs, lines, safeHref', () => {
   assert.equal(fill('Dzień dobry, {name}{x}!', { name: 'Anna' }), 'Dzień dobry, Anna!');
   assert.deepEqual(paragraphs('A\n\n  \nB\nC\n\n'), ['A', 'B\nC']);
   assert.deepEqual(lines(' a \n\nb'), ['a', 'b']);
+  assert.deepEqual(buttonStyle({ bg: '#2457F5', fg: '#ffffff' }), { backgroundColor: '#2457f5', borderColor: '#2457f5', color: '#ffffff' });
+  assert.deepEqual(buttonStyle({ fg: '#000000' }), { color: '#000000' });
+  assert.equal(buttonStyle({ bg: 'red; position: fixed' }), undefined, 'tylko kolory #rrggbb');
+  assert.equal(buttonStyle(null), undefined);
   assert.equal(safeHref('//evil.pl'), '');
   assert.equal(safeHref('mailto:a@b.pl'), 'mailto:a@b.pl');
   assert.equal(safeHref(' /kontakt '), '/kontakt');
