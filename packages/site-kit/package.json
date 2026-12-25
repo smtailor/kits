@@ -1,7 +1,7 @@
 {
   "name": "@smtailor/site-kit",
-  "version": "0.9.0",
-  "description": "Front aplikacji w SMTailor: sekcje i ekrany z polami do edycji, wygląd (kolory, czcionki, logo) i podgląd na żywo w edytorze SMTailor.",
+  "version": "0.10.0",
+  "description": "Front aplikacji w SMTailor: sekcje i ekrany z polami do edycji, wygląd (kolory, czcionki, logo), podgląd na żywo w edytorze SMTailor i serwer strony z automatycznym SEO (HTML dla wyszukiwarek, mapa strony, strażnik w CI).",
   "license": "MIT",
   "author": "SMTailor",
   "repository": {
@@ -14,7 +14,8 @@
     "smtailor",
     "site",
     "cms",
-    "react"
+    "react",
+    "seo"
   ],
   "type": "module",
   "main": "dist/index.js",
@@ -32,7 +33,22 @@
       "types": "./dist/static.d.ts",
       "default": "./dist/static.js"
     },
+    "./seo": {
+      "types": "./dist/seo.d.ts",
+      "default": "./dist/seo.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./check": {
+      "types": "./dist/check.d.ts",
+      "default": "./dist/check.js"
+    },
     "./package.json": "./package.json"
+  },
+  "bin": {
+    "smtailor-site": "dist/cli.js"
   },
   "files": [
     "dist",

@@ -112,15 +112,23 @@ test('opis dla SMTailor', () => {
 
 test('ustawienia strony: stałe pola w opisie, wartości na start, nagłówek dokumentu', () => {
   const manifest = site.manifest();
-  assert.deepEqual(manifest.settings?.fields.map((f) => [f.key, f.type]), [['title', 'text'], ['description', 'textarea'], ['favicon', 'image']]);
-  assert.deepEqual(manifest.settings?.defaults, { title: 'Test', description: '', favicon: { url: '', alt: '' } });
-  assert.deepEqual(site.resolve(null).settings, { title: 'Test', description: '', favicon: { url: '', alt: '' } });
+  assert.deepEqual(manifest.settings?.fields.map((f) => [f.key, f.type]), [
+    ['title', 'text'],
+    ['description', 'textarea'],
+    ['favicon', 'image'],
+    ['socialImage', 'image'],
+    ['indexing', 'toggle'],
+    ['googleVerification', 'text'],
+  ]);
+  const blank = { title: 'Test', description: '', favicon: { url: '', alt: '' }, socialImage: { url: '', alt: '' }, indexing: true, googleVerification: '' };
+  assert.deepEqual(manifest.settings?.defaults, blank);
+  assert.deepEqual(site.resolve(null).settings, blank);
 
   // Bez ustawień: nazwa strony, bez opisu i bez własnej ikony (zostaje wbudowana w aplikację).
-  assert.deepEqual(site.head(null), { title: 'Test', description: '', icon: '' });
+  assert.deepEqual(site.head(null), { title: 'Test', description: '', icon: '', image: '', indexing: true, googleVerification: '' });
   const settings = site.resolve({ settings: { title: '  Sklep   z komputerami ', description: 'Komputery\nz gwarancją.', favicon: { url: 'https://cdn.example.com/ikona.png', alt: '' }, obce: 1 } }).settings;
-  assert.deepEqual(Object.keys(settings), ['title', 'description', 'favicon']);
-  assert.deepEqual(site.head(settings), { title: 'Sklep z komputerami', description: 'Komputery z gwarancją.', icon: 'https://cdn.example.com/ikona.png' });
+  assert.deepEqual(Object.keys(settings), ['title', 'description', 'favicon', 'socialImage', 'indexing', 'googleVerification']);
+  assert.deepEqual(site.head(settings), { title: 'Sklep z komputerami', description: 'Komputery z gwarancją.', icon: 'https://cdn.example.com/ikona.png', image: '', indexing: true, googleVerification: '' });
   assert.equal(site.head(settings, ' Koszyk ').title, 'Koszyk · Sklep z komputerami');
   assert.equal(site.head(settings, 'Sklep z komputerami').title, 'Sklep z komputerami');
   // Wyczyszczony tytuł wraca do nazwy strony; adres ikony inny niż http(s) albo ścieżka jest odrzucany.
@@ -128,7 +136,7 @@ test('ustawienia strony: stałe pola w opisie, wartości na start, nagłówek do
   assert.equal(site.head({ favicon: { url: 'javascript:alert(1)' } }).icon, '');
 
   const own = defineSite({ name: 'Własne', settings: { title: 'Tytuł na start', description: 'Opis na start' }, screens: [login], pages: [{ id: 'login', path: '/', title: 'Logowanie', screen: 'login' }] });
-  assert.deepEqual(own.head(null), { title: 'Tytuł na start', description: 'Opis na start', icon: '' });
+  assert.deepEqual(own.head(null), { title: 'Tytuł na start', description: 'Opis na start', icon: '', image: '', indexing: true, googleVerification: '' });
 
   // settings: false — aplikacja sama pilnuje tytułu i ikony; bloku nie ma w opisie ani w treści.
   const off = defineSite({ name: 'Bez', settings: false, screens: [login], pages: [{ id: 'login', path: '/', title: 'Logowanie', screen: 'login' }] });
@@ -410,7 +418,7 @@ test('tytuł i opis podstrony: wartości na start, zmiana w SMTailor, pierwszeń
   const site = langSite('pl');
   const start = site.resolve(null);
   assert.deepEqual(start.pageMeta.home, { title: 'Języki — strona główna', description: 'Opis po polsku' });
-  assert.deepEqual(site.pageHead(start, 'home'), { title: 'Języki — strona główna', description: 'Opis po polsku', icon: '' });
+  assert.deepEqual(site.pageHead(start, 'home'), { title: 'Języki — strona główna', description: 'Opis po polsku', icon: '', image: '', indexing: true, googleVerification: '' });
   // Tytuł podany wprost (np. nazwa produktu) wygrywa z tytułem podstrony i dostaje nazwę strony.
   assert.equal(site.pageHead(start, 'home', 'Koszyk').title, 'Koszyk · Języki');
   // Nieznana podstrona: ustawienia strony.
@@ -420,7 +428,7 @@ test('tytuł i opis podstrony: wartości na start, zmiana w SMTailor, pierwszeń
     languages: { pl: { pageMeta: { home: { title: '  Nowy   tytuł ', description: '' } } } },
   });
   // Pusty opis podstrony to świadomy wybór: bierze opis strony.
-  assert.deepEqual(site.pageHead(changed, 'home'), { title: 'Nowy tytuł', description: 'Opis strony', icon: 'https://cdn.example.com/i.png' });
+  assert.deepEqual(site.pageHead(changed, 'home'), { title: 'Nowy tytuł', description: 'Opis strony', icon: 'https://cdn.example.com/i.png', image: '', indexing: true, googleVerification: '' });
   // Wartość z kodu przechodzi co do znaku (długi opis, twarda spacja); z edytora — bez łamań linii i podwójnych spacji.
   const long = `Opis\u00a0z twardą spacją ${'x'.repeat(600)}`;
   const exact = defineSite({ name: 'Dokładna', sections: [langHero], pages: [{ id: 'home', path: '/', title: 'Start', sections: [{ type: 'hero' }], meta: { title: 'Tytuł  z kodu', description: long } }] });

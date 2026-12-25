@@ -1,30 +1,18 @@
 // Sklep SMTailor w React: katalog z pośrednika aplikacji i koszyk zapamiętany w przeglądarce.
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSiteData } from './data.js';
 import { addToCart, cartSummary, createShopApi, readCart, setCartQuantity, writeCart, ShopError, type CartLine, type ShopApi, type ShopCatalog } from './shop.js';
 
-/** Katalog sklepu (produkty z parametrami, dostawa, płatności); `reload()` pobiera go ponownie. */
+/**
+ * Katalog sklepu (produkty z parametrami, dostawa, płatności); `reload()` pobiera go ponownie. Z serwerem strony
+ * (0.10) katalog jest już w HTML — wyszukiwarka widzi produkty, a przeglądarka nie pobiera go drugi raz.
+ */
 export function useShopCatalog(api: ShopApi | string = '/api/shop') {
   const client = useMemo(() => (typeof api === 'string' ? createShopApi(api) : api), [api]);
-  const [catalog, setCatalog] = useState<ShopCatalog | null>(null);
-  const [error, setError] = useState<ShopError | null>(null);
-  const [version, setVersion] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    client.catalog().then(
-      (result) => {
-        if (!active) return;
-        setCatalog(result.catalog);
-        setError(null);
-      },
-      (issue: unknown) => active && setError(issue instanceof ShopError ? issue : new ShopError(0, 'UNKNOWN', 'Nie udało się wczytać sklepu.')),
-    );
-    return () => {
-      active = false;
-    };
-  }, [client, version]);
-
-  const reload = useCallback(() => setVersion((value) => value + 1), []);
+  const key = typeof api === 'string' ? `smtailor-shop:${api}` : 'smtailor-shop';
+  const { data, error: issue, reload } = useSiteData<ShopCatalog>(key, () => client.catalog().then((result) => result.catalog));
+  const catalog = data ?? null;
+  const error = !issue ? null : issue instanceof ShopError ? issue : new ShopError(0, 'UNKNOWN', 'Nie udało się wczytać sklepu.');
   return { catalog, error, loading: !catalog && !error, reload, api: client };
 }
 

@@ -256,6 +256,98 @@ const layout = defineScreen({ type: 'layout', label: 'Menu i stopka', colors: { 
 Mapa łączy się z `theme.sectionColors` (ta sama składnia działa w `defineSection`); `colors: false` wyłącza kolory
 ekranu.
 
+## Strona w wyszukiwarkach — automatycznie (0.10)
+
+Aplikacja na site-kit nie wymaga pracy nad SEO przy każdej podstronie. Wszystko wynika z opisu strony
+(`defineSite`) i treści z SMTailor, a podaje to **serwer strony** — polecenie `smtailor-site`, które zastępuje
+nginx przy zbudowanej stronie (Vite):
+
+| Co | Skąd |
+|---|---|
+| treść w HTML (nagłówki, teksty, produkty) — robot nie musi uruchamiać JavaScriptu | `render` z `src/entry-server` |
+| `<title>` i opis każdej podstrony, zawsze inne | SMTailor („Ta podstrona w wyszukiwarce”), a bez wpisu: „Nazwa podstrony · Tytuł strony” i początek treści |
+| adres kanoniczny, `hreflang` wersji językowych, `<html lang>` | adresy z opisu strony, adres główny z API (`site.origin`) |
+| podgląd linku (Open Graph), dane strukturalne (`WebSite`, `Organization`, `BreadcrumbList`, `Product`) | treść i ustawienia strony, rekordy podstron |
+| `/sitemap.xml` i `/robots.txt` | strony z opisu strony i rekordy podstron z `:fragmentem` (app-kit `site.records`) |
+| status 404 dla adresu, którego nie ma; przekierowanie adresu z ukośnikiem na końcu | opis strony |
+| kompresja, pamięć podręczna plików, gotowe podstrony w pamięci serwera | serwer strony |
+| odświeżenie po publikacji w SMTailor | `POST /__smtailor/refresh` (app-kit `site.onPublish`) |
+
+Właściciel ma w SMTailor („Ustawienia strony”) trzy nowe pola: **zdjęcie przy udostępnianiu linku**,
+**strona widoczna w wyszukiwarkach** (wyłączona — `noindex` na każdej podstronie i pusta mapa strony)
+i **kod weryfikacyjny Google** (Search Console).
+
+### Co dopisuje programista
+
+1. Podstrony nie dla wyszukiwarek (logowanie, konto, koszyk): `index: false` w opisie strony.
+2. `src/entry-server.jsx` — opis strony i rysowanie na serwerze:
+
+```jsx
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router-dom/server';
+import { site } from './site';
+import { Pages } from './App';
+
+export { site };                       // strona z wersjami językowymi: export const sites = [sitePl, siteEn]
+export function render({ url, content, data }) {
+  return renderToString(
+    <StaticRouter location={url}>
+      <Pages initialContent={content} data={data} />   {/* → <SiteProvider initialContent data> */}
+    </StaticRouter>,
+  );
+}
+```
+
+3. Start w przeglądarce od HTML z serwera (`src/main.jsx`):
+
+```jsx
+import { serverState } from '@smtailor/site-kit/react';
+
+const state = serverState();           // undefined: podgląd w edytorze albo strona bez serwera strony
+if (state) hydrateRoot(root, <App initialContent={state.content} />);
+else createRoot(root).render(<App />);
+```
+
+4. Budowanie i start: `vite build && vite build --ssr src/entry-server.jsx --outDir dist-server`, potem
+   `smtailor-site` (zmienne `PORT`, `API_URL`; opcje `--dist`, `--entry`, `--port`).
+
+Kod rysowany na serwerze nie może sięgać do `window`, `document` ani `localStorage` w trakcie rysowania —
+tylko w `useEffect` i w obsłudze zdarzeń. Błąd rysowania nie psuje strony: robot dostaje wtedy nagłówek SEO,
+a treść rysuje przeglądarka (błąd jest w logu serwera).
+
+### Dane ekranów w HTML — `useSiteData`
+
+Ekran, który pobiera dane (lista produktów, wpis), dostaje je już na serwerze:
+
+```jsx
+const { data: product, loading } = useSiteData(`produkt:${slug}`, () => api.product(slug));
+usePageTitle(product?.name, product?.description);   // tytuł i opis podstrony po przejściu w przeglądarce
+```
+
+Serwer wywołuje funkcję, czeka na wynik (najdłużej 4 s) i rysuje stronę z danymi; przeglądarka zaczyna od tych
+samych danych bez drugiego pobierania. `useShopCatalog` działa tak od razu — produkty sklepu są w HTML.
+Wynik musi dać się zapisać jako JSON.
+
+### Strażnik SEO w CI
+
+```
+smtailor-site check                        # uruchamia zbudowaną stronę i sprawdza ją jak robot
+smtailor-site check --base https://adres   # sprawdza stronę, która już działa
+```
+
+Przechodzi po mapie strony i odnośnikach. **Błędy** (kod wyjścia 1): podstrona bez treści w HTML, brak albo
+więcej niż jeden `<h1>`, brak tytułu albo ten sam tytuł na dwóch podstronach, brak albo zły adres kanoniczny,
+brak `lang` albo `viewport`, zdjęcie bez `alt`, odnośnik do adresu, którego nie ma, `noindex` albo
+przekierowanie w mapie strony, wersja językowa bez odnośnika zwrotnego, zepsute dane strukturalne, adres, którego
+nie ma, z odpowiedzią inną niż 404. **Uwagi**: brak albo powtórzony opis, za długi tytuł lub opis, podstrona
+z odnośnika, której nie ma w mapie strony.
+
+### Bez serwera strony
+
+Moduł `@smtailor/site-kit/seo` nie zależy od przeglądarki ani Reacta: `pageSeo`, `seoTags`, `injectSeo`,
+`sitemapEntries`, `sitemapXml`, `robotsTxt`. W Next.js można nim zasilić `generateMetadata`, `sitemap.ts`
+i `robots.ts`; `createSiteServer` z `@smtailor/site-kit/server` da się wpiąć we własny serwer HTTP (`handler`).
+
 ## Role i warianty
 
 **Rola** mówi, po co element jest na stronie, niezależnie od tego, jak wygląda: nagłówek, baner, pytania i odpowiedzi,

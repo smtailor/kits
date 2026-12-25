@@ -449,7 +449,8 @@ MIT
 
 | Adres | Kto | Co |
 |---|---|---|
-| `GET /smtailor/site` | każdy (CORS `*`) | treść opublikowana: `{ contract, content, version, publishedAt }` |
+| `GET /smtailor/site` | każdy (CORS `*`) | treść opublikowana: `{ contract, content, version, publishedAt, origin? }` |
+| `GET /smtailor/site/records` | każdy (CORS `*`) | rekordy podstron z `:fragmentem` w adresie: `{ records: { idStrony: [...] } }` (0.8) |
 | `GET /smtailor/admin/_site` | podgląd | szkic, wersja opublikowana, `revision`, `dirty`, `canEdit`, `canPublish` |
 | `PUT /smtailor/admin/_site/draft` | edycja | zapis szkicu `{ content, revision }` (zła `revision` → 409 `SITE_CONFLICT`) |
 | `POST /smtailor/admin/_site/publish` | edycja (albo `site: { publish: 'owner' }`) | szkic staje się treścią strony |
@@ -461,3 +462,39 @@ site-kit przy wyświetlaniu.
 
 `site: { onPublish: ({ version, publishedAt }) => … }` — funkcja wywoływana po każdej publikacji, np. żeby strona
 rysowana na serwerze odświeżyła gotowe podstrony. Publikacja nie czeka na jej wynik; błąd trafia do logu.
+
+### Strona w wyszukiwarkach (0.8)
+
+Serwer strony z `@smtailor/site-kit` 0.10 sam robi mapę strony, tytuły, opisy i adresy kanoniczne. Z API potrzebuje
+dwóch rzeczy:
+
+```js
+const kit = smtailor({
+  site: {
+    // Adres główny strony. SMTailor ustawia FRONTEND_URL i zmienia ją, gdy strona dostaje własną domenę —
+    // adres tymczasowy projektu wskazuje wtedy wyszukiwarce domenę jako adres kanoniczny.
+    origin: env.FRONTEND_URL,
+    // Po publikacji w SMTailor strona od razu podaje nową treść.
+    onPublish: () => fetch(`${env.FRONTEND_URL}/__smtailor/refresh`, { method: 'POST' }),
+    // Podstrony z :fragmentem w adresie (id strony z opisu strony → lista rekordów).
+    records: {
+      produkt: () => kit.shop.productRecords(),                       // karty produktów sklepu SMTailor
+      wpis: async () =>
+        (await Post.find({ published: true }).lean()).map((post) => ({
+          params: { slug: post.slug },                                // /blog/:slug
+          title: post.title,
+          description: post.lead,
+          image: post.cover,
+          updatedAt: post.updatedAt,
+        })),
+    },
+  },
+});
+```
+
+- Rekord: `{ params, title?, description?, image?, updatedAt?, product?: { price (grosze), currency?, available?, sku?, brand? } }`.
+  Z listy powstają adresy w mapie strony, tytuł, opis i zdjęcie w HTML, cena i dostępność dla wyszukiwarki oraz
+  status 404 dla rekordu, którego nie ma.
+- Lista jest pamiętana minutę (`recordsTtlSeconds`). Funkcja, która rzuci błąd, nie psuje pozostałych — jej
+  podstrony działają dalej, tylko bez listy (błąd trafia do logu).
+- `kit.shop.productRecords({ param: 'slug' })` — produkty z katalogu sklepu; bez klucza sklepu pusta lista.

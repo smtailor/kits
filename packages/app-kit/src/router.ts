@@ -101,6 +101,16 @@ export function buildRouter(kit: Kit): Router {
         return site.publicContent();
       }),
     );
+    // Rekordy podstron z `:fragmentem` (produkty, wpisy) dla serwera strony: mapa strony i nagłówki HTML.
+    router.get(
+      '/site/records',
+      wrap(async (_req, res) => {
+        res.set('Access-Control-Allow-Origin', '*');
+        res.set('Cache-Control', 'no-cache');
+        res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+        return site.publicRecords();
+      }),
+    );
     router.get('/admin/_site', wrap(async (req) => site.state(await ctxOf(req))));
     router.put('/admin/_site/draft', wrap(async (req) => site.saveDraft(req.body, await ctxOf(req))));
     router.post('/admin/_site/publish', wrap(async (req) => site.publish(await ctxOf(req))));

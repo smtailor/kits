@@ -2,6 +2,7 @@ import type { Request, Router } from 'express';
 import { KitError } from './errors';
 import type { InternalModels } from './internal-models';
 import type { SettingsStore } from './settings';
+import type { SiteRecord } from './site';
 import type { SmtailorPasses } from './smtailor';
 import type { Logger } from './types';
 import {
@@ -117,6 +118,27 @@ export class KitShop {
   /** Router sprzedaży dla strony aplikacji, np. `app.use('/api/shop', kit.shop.storefrontRouter())`. */
   storefrontRouter(options: Partial<StorefrontRouterOptions> = {}): Router {
     return storefrontRouter(() => this.client, { express: options.express ?? this.express(), logger: options.logger ?? this.logger, ...(options.clientIp ? { clientIp: options.clientIp } : {}), ...(options.unlisted ? { unlisted: true } : {}) });
+  }
+
+  /**
+   * Produkty sklepu jako rekordy podstron (0.8) — do `site.records`, żeby karty produktów trafiły do mapy strony
+   * i miały w HTML nazwę, opis, zdjęcie i cenę: `site: { records: { produkt: () => kit.shop.productRecords() } }`.
+   * `param` — nazwa fragmentu adresu karty produktu (`/produkty/:slug` → `slug`). Bez klucza sklepu — pusta lista.
+   */
+  async productRecords(options: { param?: string } = {}): Promise<SiteRecord[]> {
+    if (!this.configured) return [];
+    const param = options.param || 'slug';
+    const { catalog } = await this.client.storefront.catalog();
+    const products: any[] = Array.isArray(catalog?.products) ? catalog.products : [];
+    return products
+      .filter((product) => product && typeof product.slug === 'string' && product.slug)
+      .map((product) => ({
+        params: { [param]: product.slug },
+        title: product.name,
+        description: product.description,
+        image: Array.isArray(product.images) ? product.images[0] : undefined,
+        product: { price: Number(product.minPrice ?? product.price), currency: catalog?.currency, available: product.inStock !== false },
+      }));
   }
 
   // ─── Powiadomienia ─────────────────────────────────────────────────────────

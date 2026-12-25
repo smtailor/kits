@@ -15,7 +15,7 @@
 import type { SiteContent, SiteManifest } from './define.js';
 
 export const SITE_CONTRACT = 'smtailor.site/1';
-export const KIT_VERSION = '0.9.0';
+export const KIT_VERSION = '0.10.0';
 export const PREVIEW_PARAM = 'smtailor-preview';
 export const DEFAULT_PREVIEW_ORIGINS = ['https://smtailor.com', 'https://*.smtailor.com'];
 

@@ -151,7 +151,7 @@ export class Kit {
     this.settingsStore = new SettingsStore(() => this.models, () => this.audit);
     this.auth = this.options.accounts ? new LocalAuth(() => this.models, () => this.audit, this.options.sessionHours!) : null;
     this.passes = this.createPasses();
-    this.site = options.site ? new SiteStore(() => this.models, () => this.audit, options.site === true ? {} : options.site) : null;
+    this.site = options.site ? new SiteStore(() => this.models, () => this.audit, options.site === true ? {} : options.site, this.logger) : null;
     this.shop = new KitShop(options.shop ?? {}, platformEnv(), () => this.models, this.settingsStore, () => this.passes, () => this.express, this.logger);
     // Adres SMTailor i identyfikator aplikacji: z `forms`, z `smtailor` albo ze zmiennych platformy.
     const linked = options.smtailor && typeof options.smtailor === 'object' ? options.smtailor : {};

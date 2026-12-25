@@ -241,6 +241,11 @@ export interface PageDef {
   meta?: PageMetaDef;
   /** Adresy tej samej podstrony w innych wersjach językowych (0.9), np. `{ en: '/en/solutions' }`. */
   alternates?: Record<string, string>;
+  /**
+   * `false` — podstrona nie dla wyszukiwarek (0.10): logowanie, konto, koszyk, zamówienie. Dostaje `noindex`
+   * i nie trafia do mapy strony. Domyślnie każda podstrona jest dla wyszukiwarek.
+   */
+  index?: boolean;
 }
 
 /** Tytuł i opis podstrony w wyszukiwarce. */
@@ -270,6 +275,12 @@ export interface SiteHead {
   description: string;
   /** Adres ikony z ustawień strony; pusty — zostaje ikona wbudowana w aplikację. */
   icon: string;
+  /** Zdjęcie przy udostępnianiu linku (0.10); puste — bez zdjęcia. */
+  image: string;
+  /** Czy właściciel pozwala wyszukiwarkom pokazywać stronę (0.10). */
+  indexing: boolean;
+  /** Kod weryfikacyjny Google Search Console (0.10); pusty — bez znacznika. */
+  googleVerification: string;
 }
 
 export interface SiteDef {
@@ -473,7 +484,33 @@ export function siteSettingsFields(def: Pick<SiteDef, 'name' | 'settings'>): Fie
     title: field.text('Tytuł strony', { default: text(own.title) || text(def.name), help: 'Nazwa w karcie przeglądarki i w wynikach wyszukiwania.' }),
     description: field.textarea('Opis strony', { default: text(own.description), help: 'Jedno lub dwa zdania dla wyszukiwarek (do ok. 160 znaków).' }),
     favicon: field.image('Ikona strony (w karcie przeglądarki)', { help: 'Kwadratowy obrazek, np. logo. Bez niego strona pokazuje ikonę wbudowaną w aplikację.' }),
+    socialImage: field.image('Zdjęcie przy udostępnianiu linku', { help: 'Pokazuje się, gdy ktoś wyśle link do strony na Facebooku, Messengerze albo WhatsAppie. Najlepiej poziome, 1200 × 630.' }),
+    indexing: field.toggle('Strona widoczna w wyszukiwarkach', { default: true, help: 'Wyłącz, jeśli strona nie jest jeszcze gotowa — Google i inne wyszukiwarki nie będą jej pokazywać.' }),
+    googleVerification: field.text('Kod weryfikacyjny Google', {
+      help: 'Z Google Search Console (sposób „Tag HTML”): sam kod albo cały znacznik. Potwierdza, że strona jest Twoja, i pozwala zgłosić mapę strony.',
+    }),
   };
+}
+
+/** Kod weryfikacyjny wpisany przez właściciela: sam kod albo cały znacznik `<meta … content="kod">`. */
+export function verificationCode(value: unknown): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  const fromTag = /content\s*=\s*["']([^"']+)["']/i.exec(text);
+  const code = (fromTag ? fromTag[1]! : text).replace(/^google-site-verification[=:]\s*/i, '').trim();
+  return /^[A-Za-z0-9_-]{6,200}$/.test(code) ? code : '';
+}
+
+/** Skrót tekstu do opisu podstrony: do `max` znaków, ucięty na granicy słowa. */
+export function summarize(parts: string[], max = 155): string {
+  const text = parts
+    .map((part) => part.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.!?–—-]+$/, '')}…`;
 }
 
 /** Sekcja strony: pola do edycji w SMTailor i komponent, który ją rysuje. */
@@ -523,9 +560,11 @@ export interface Site {
   head(settings?: Values | null, pageTitle?: string | null): SiteHead;
   /**
    * To samo dla podstrony (0.9): jej tytuł i opis z SMTailor mają pierwszeństwo przed ustawieniami strony.
-   * Tytuł podany wprost (`pageTitle`, np. nazwa produktu) wygrywa z tytułem podstrony.
+   * Tytuł i opis podane wprost (`pageTitle`, `pageDescription`, np. nazwa i opis produktu) wygrywają z podstroną.
+   * Od 0.10 każda podstrona ma własny tytuł i opis także wtedy, gdy właściciel ich nie wpisał: tytuł
+   * „Nazwa podstrony · Tytuł strony”, opis z początku treści podstrony.
    */
-  pageHead(content: ResolvedContent, pageId?: string | null, pageTitle?: string | null): SiteHead;
+  pageHead(content: ResolvedContent, pageId?: string | null, pageTitle?: string | null, pageDescription?: string | null): SiteHead;
   /** Język tego opisu (strona z wersjami językowymi) albo null. */
   readonly language: string | null;
   /** Wersje językowe strony; pusta lista — strona w jednym języku. */
@@ -747,6 +786,7 @@ export function defineSite(def: SiteDef): Site {
         }
       }
     }
+    if (page.index !== undefined && typeof page.index !== 'boolean') problems.push(`${at}.index: podaj true albo false`);
     if (page.alternates !== undefined) {
       if (!page.alternates || typeof page.alternates !== 'object' || Array.isArray(page.alternates)) problems.push(`${at}.alternates: podaj { kodJęzyka: '/adres' }`);
       else {
@@ -854,6 +894,33 @@ export function defineSite(def: SiteDef): Site {
     return { title: pick('title', 300), description: pick('description', 1000) };
   };
 
+  // Strona główna: adres `/` albo strona główna tego języka.
+  const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/, '') : path) || '/';
+  const homePath = trimSlash(language ? languages.find((item) => item.code === language)?.path || '/' : '/');
+  const isHome = (page: PageDef) => trimSlash(page.path) === homePath;
+  // Początek treści podstrony (dłuższe teksty sekcji albo ekranu) — opis dla wyszukiwarek, gdy właściciel go nie wpisał.
+  const pageSummary = (page: PageDef, content: ResolvedContent): string => {
+    const texts: string[] = [];
+    const collect = (fields: FieldMap, data: Values | undefined) => {
+      for (const [key, item] of Object.entries(fields)) {
+        const value = data?.[key];
+        if (item.type === 'textarea' && typeof value === 'string' && value.trim()) texts.push(value);
+      }
+    };
+    if (page.sections) {
+      for (const instance of content.pages?.[page.id]?.sections || []) {
+        if (instance.hidden) continue;
+        const section = sections.get(instance.type);
+        if (section) collect(section.fields, instance.data);
+        if (texts.join(' ').length > 200) break;
+      }
+    } else if (page.screen) {
+      const screen = screens.get(page.screen);
+      if (screen) collect(screen.fields, content.screens?.[page.screen]);
+    }
+    return summarize(texts);
+  };
+
   const site: Site = {
     name: def.name,
     def,
@@ -934,20 +1001,35 @@ export function defineSite(def: SiteDef): Site {
     },
     language,
     languages,
-    pageHead(content, pageId, pageTitle) {
-      const base = site.head(content?.settings, pageTitle);
+    pageHead(content, pageId, pageTitle, pageDescription) {
+      const page = pageId ? pages.get(pageId) : undefined;
       const meta = pageId ? content?.pageMeta?.[pageId] : undefined;
-      if (!meta) return base;
       const direct = typeof pageTitle === 'string' && pageTitle.trim() !== '';
-      return { title: direct ? base.title : meta.title || base.title, description: meta.description || base.description, icon: base.icon };
+      const home = page ? isHome(page) : true;
+      // Tytuł (0.10): podany wprost (np. nazwa produktu) → tytuł podstrony z SMTailor albo z kodu → nazwa
+      // podstrony z opisu strony (każda podstrona ma własny tytuł) → tytuł strony (strona główna).
+      const own = direct ? '' : meta?.title || '';
+      const base = site.head(content?.settings, direct ? pageTitle : own || home || !page ? null : page.title);
+      const given = typeof pageDescription === 'string' ? pageDescription.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+      // Opis: podany wprost → opis podstrony → strona główna: opis strony, inne: początek treści podstrony.
+      const summary = page && content ? pageSummary(page, content) : '';
+      const description = given || meta?.description || (home ? base.description || summary : summary || base.description);
+      return { ...base, title: own || base.title, description };
     },
     head(settings, pageTitle) {
       const values = settingsFields ? sanitizeValues(settingsFields, settings) : {};
       const line = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
       const base = line(values.title, 120) || def.name;
       const page = line(pageTitle, 120);
-      const icon = values.favicon && typeof values.favicon === 'object' ? String((values.favicon as { url?: unknown }).url || '') : '';
-      return { title: page && page !== base ? `${page} · ${base}` : base, description: line(values.description, 300), icon };
+      const url = (value: unknown) => (value && typeof value === 'object' ? String((value as { url?: unknown }).url || '') : '');
+      return {
+        title: page && page !== base ? `${page} · ${base}` : base,
+        description: line(values.description, 300),
+        icon: url(values.favicon),
+        image: url(values.socialImage),
+        indexing: values.indexing !== false,
+        googleVerification: verificationCode(values.googleVerification),
+      };
     },
     manifest() {
       return {

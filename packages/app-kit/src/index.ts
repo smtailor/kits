@@ -44,7 +44,7 @@ export {
 export { KitForms, type KitFormsOptions, type FormsRouterOptions } from './forms';
 export { KitShop, pushSummary, type KitShopOptions, type CostItem, type PricingOptions, type PushResult } from './shop-kit';
 export { bodyHash } from './smtailor';
-export { SITE_CONTRACT, checkSiteContent, type SiteOptions } from './site';
+export { SITE_CONTRACT, checkSiteContent, cleanSiteRecord, type SiteOptions, type SiteRecord, type SiteRecordsLoader } from './site';
 export type { MetricDef } from './metrics';
 export type { Actor, Ctx, Level, AccessRule, JobHandle } from './types';
 export {

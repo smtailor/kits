@@ -15,10 +15,14 @@ import {
 } from './protocol.js';
 
 import { colorProps } from './static.js';
+import { DataContext, createSiteDataStore, serverState, type SiteDataStore } from './data.js';
 
 export { fill, paragraphs, lines, buttonStyle } from './format.js';
 // Sklep SMTailor: katalog i koszyk.
 export { useShopCatalog, useCart } from './shop-react.js';
+// Dane ekranów w HTML z serwera i stan z serwera strony (0.10).
+export { useSiteData, serverState, createSiteDataStore, SERVER_STATE_KEY } from './data.js';
+export type { SiteData, SiteDataStore, ServerState } from './data.js';
 
 type SiteState = {
   site: Site;
@@ -27,13 +31,18 @@ type SiteState = {
   ready: boolean;
   /** Podgląd w edytorze: „edit” (kliknięcie zaznacza) albo „browse” (strona działa jak u klienta). */
   mode: PreviewMode;
-  /** Tytuł bieżącej podstrony do karty przeglądarki (usePageTitle). */
-  setPageTitle: (title: string | null) => void;
+  /** Tytuł i opis bieżącej podstrony do karty przeglądarki (usePageTitle). */
+  setPageTitle: (title: string | null, description?: string | null) => void;
   /** Przejście w aplikacji (`navigate` z SiteProvider); false — strona nie podała nawigacji. */
   go: (path: string) => boolean;
 };
 
 const SiteContext = createContext<SiteState | null>(null);
+
+const barePath = (path: string) => {
+  const clean = String(path || '/').split(/[?#]/)[0] || '/';
+  return clean.length > 1 ? clean.replace(/\/+$/, '') || '/' : clean;
+};
 
 /** Dodatki aplikacji dla wariantów z biblioteki: obiekt albo funkcja, która go zwraca przy rysowaniu. */
 export type BlockContextInput = Partial<BlockContext> | (() => Partial<BlockContext>);
@@ -255,7 +264,7 @@ function startOverlay(options: {
  * Wpisuje do dokumentu tytuł karty, opis i ikonę z ustawień strony. Zwraca funkcję, która przywraca opis i ikonę
  * wbudowane w aplikację (tytuł zostaje — ustawi go następne wywołanie).
  */
-export function applySiteHead(doc: Document, head: SiteHead): () => void {
+export function applySiteHead(doc: Document, head: Pick<SiteHead, 'title' | 'description' | 'icon'>): () => void {
   const undo: (() => void)[] = [];
   if (head.title && doc.title !== head.title) doc.title = head.title;
   if (head.description) {
@@ -327,10 +336,12 @@ export interface SiteProviderProps {
    * nie zmienia nagłówka dokumentu. Domyślnie `true`.
    */
   head?: boolean;
+  /** Magazyn danych ekranów (0.10) — podaje go serwer strony przy rysowaniu; w przeglądarce niepotrzebny. */
+  data?: SiteDataStore;
   children?: ReactNode;
 }
 
-export function SiteProvider({ site, contentUrl, location, navigate, fallback = null, timeoutMs = 2500, blockContext, initialContent, head = true, children }: SiteProviderProps) {
+export function SiteProvider({ site, contentUrl, location, navigate, fallback = null, timeoutMs = 2500, blockContext, initialContent, head = true, data, children }: SiteProviderProps) {
   // Strona rysowana na serwerze: pierwsze rysowanie w przeglądarce musi dać ten sam HTML, więc podgląd edytora
   // (atrybuty zaznaczania, ukryte sekcje) włącza się dopiero po nim.
   const server = initialContent !== undefined;
@@ -360,7 +371,13 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
   });
 
   const content = useMemo(() => site.resolve(raw), [site, raw]);
-  const [pageTitle, setPageTitle] = useState<string | null>(null);
+  const [pageHeadOwn, setPageHeadOwn] = useState<{ title: string | null; description: string | null }>({ title: null, description: null });
+  const setPageTitle = useCallback((title: string | null, description?: string | null) => {
+    const next = { title: title || null, description: description || null };
+    setPageHeadOwn((current) => (current.title === next.title && current.description === next.description ? current : next));
+  }, []);
+  // Dane ekranów: na serwerze magazyn z `data`, w przeglądarce — dane zapisane w HTML przez serwer strony.
+  const [dataStore] = useState<SiteDataStore>(() => data || createSiteDataStore(serverState()?.data));
 
   // Ustawienia strony: tytuł karty, opis i ikona (podstrona może mieć własny tytuł i opis). Zanim przyjdzie
   // treść, zostaje to, co ma index.html.
@@ -368,8 +385,13 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
   useEffect(() => {
     if (!head || typeof document === 'undefined' || site.def.settings === false || !ready) return undefined;
     const current = pageId === undefined ? (site.pageForPath(window.location.pathname)?.id ?? null) : pageId;
-    return applySiteHead(document, site.pageHead(content, current, pageTitle));
-  }, [head, site, content, pageId, pageTitle, ready]);
+    const next = site.pageHead(content, current, pageHeadOwn.title, pageHeadOwn.description);
+    // Podstrona narysowana na serwerze ma już tytuł i opis (np. z nazwy produktu) — zostają, dopóki ekran
+    // nie poda własnych albo odwiedzający nie przejdzie dalej.
+    const fromServer = serverState()?.head;
+    const keep = fromServer && !pageHeadOwn.title && !pageHeadOwn.description && barePath(fromServer.path) === barePath(window.location.pathname);
+    return applySiteHead(document, keep ? { ...next, title: fromServer.title || next.title, description: fromServer.description || next.description } : next);
+  }, [head, site, content, pageId, pageHeadOwn, ready]);
 
   // Opublikowana treść z aplikacji.
   useEffect(() => {
@@ -510,10 +532,12 @@ export function SiteProvider({ site, contentUrl, location, navigate, fallback = 
     return true;
   }, []);
 
-  const value = useMemo<SiteState>(() => ({ site, content, preview, ready, mode, setPageTitle, go }), [site, content, preview, ready, mode, go]);
+  const value = useMemo<SiteState>(() => ({ site, content, preview, ready, mode, setPageTitle, go }), [site, content, preview, ready, mode, setPageTitle, go]);
   return (
     <SiteContext.Provider value={value}>
-      <BlockContextInputContext.Provider value={blockContext}>{ready ? children : fallback}</BlockContextInputContext.Provider>
+      <DataContext.Provider value={dataStore}>
+        <BlockContextInputContext.Provider value={blockContext}>{ready ? children : fallback}</BlockContextInputContext.Provider>
+      </DataContext.Provider>
     </SiteContext.Provider>
   );
 }
@@ -550,19 +574,21 @@ export function useSiteSettings<T extends Values = Values>(): T {
 
 /**
  * Tytuł bieżącej podstrony w karcie przeglądarki: „Koszyk · Nazwa strony”. Nazwę strony ustawia właściciel
- * w SMTailor („Ustawienia strony”). Pusty tytuł — sama nazwa strony. Po zejściu z podstrony tytuł wraca.
+ * w SMTailor („Ustawienia strony”). Pusty tytuł — tytuł podstrony z opisu strony. Po zejściu z podstrony
+ * tytuł wraca. Drugi argument (0.10) — opis tej podstrony dla wyszukiwarek, np. opis produktu.
  *
  * ```js
- * usePageTitle(product?.name);
+ * usePageTitle(product?.name, product?.description);
  * ```
  */
-export function usePageTitle(title?: string | null): void {
+export function usePageTitle(title?: string | null, description?: string | null): void {
   const { setPageTitle } = useSiteState();
   const clean = typeof title === 'string' ? title.trim() : '';
+  const text = typeof description === 'string' ? description.trim() : '';
   useEffect(() => {
-    setPageTitle(clean || null);
+    setPageTitle(clean || null, text || null);
     return () => setPageTitle(null);
-  }, [clean, setPageTitle]);
+  }, [clean, text, setPageTitle]);
 }
 
 export function usePreview(): boolean {

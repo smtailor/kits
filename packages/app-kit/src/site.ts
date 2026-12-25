@@ -14,6 +14,71 @@ export interface SiteOptions {
    * Publikacja nie czeka na wynik i nie psuje się, gdy funkcja rzuci błąd (błąd trafia do logu).
    */
   onPublish?: (info: { version: number; publishedAt: Date }) => void | Promise<void>;
+  /**
+   * Adres główny strony (0.8), np. `https://sklep.pl` — zwykle zmienna `FRONTEND_URL` (SMTailor zmienia ją, gdy
+   * strona dostaje własną domenę). Serwer strony (site-kit 0.10) bierze z niego adresy kanoniczne i mapę strony,
+   * więc adres tymczasowy projektu nie konkuruje w wyszukiwarce z domeną.
+   */
+  origin?: string | (() => string | undefined);
+  /**
+   * Rekordy podstron z fragmentem `:nazwa` w adresie (0.8): id strony z opisu strony → funkcja z listą rekordów.
+   * Z listy serwer strony robi adresy w mapie strony, tytuł, opis i zdjęcie w HTML, dane produktu dla wyszukiwarki
+   * i status 404 dla rekordu, którego nie ma.
+   *
+   * ```js
+   * site: { records: { produkt: () => kit.shop.productRecords(), wpis: async () => (await Post.find().lean()).map((post) => ({ params: { slug: post.slug }, title: post.title, updatedAt: post.updatedAt })) } }
+   * ```
+   */
+  records?: Record<string, SiteRecordsLoader>;
+  /** Jak długo lista rekordów jest pamiętana (sekundy). Domyślnie 60. */
+  recordsTtlSeconds?: number;
+}
+
+/** Rekord podstrony z fragmentem `:nazwa` w adresie (produkt, wpis, realizacja). */
+export interface SiteRecord {
+  /** Wartości fragmentów adresu, np. `{ slug: 'komputer-x' }` dla `/komputery/:slug`. */
+  params: Record<string, string>;
+  title?: string;
+  description?: string;
+  /** Adres zdjęcia (http(s) albo ścieżka na stronie). */
+  image?: string;
+  /** Data ostatniej zmiany — `lastmod` w mapie strony. */
+  updatedAt?: string | Date;
+  /** Produkt na sprzedaż: cena w groszach — wyszukiwarka pokaże cenę i dostępność. */
+  product?: { price: number; currency?: string; available?: boolean; sku?: string; brand?: string };
+}
+
+export type SiteRecordsLoader = () => SiteRecord[] | Promise<SiteRecord[]>;
+
+const MAX_RECORDS = 50000;
+const line = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+
+/** Rekord podstrony po sprawdzeniu: tylko znane pola w bezpiecznej postaci; `null` — rekord bez poprawnych `params`. */
+export function cleanSiteRecord(raw: unknown): Record<string, unknown> | null {
+  if (!isPlainObject(raw) || !isPlainObject(raw.params)) return null;
+  const params: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw.params)) {
+    const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
+    if (!KEY.test(key) || !text || text.length > 200) return null;
+    params[key] = text;
+  }
+  if (!Object.keys(params).length) return null;
+  const out: Record<string, unknown> = { params };
+  const title = line(raw.title, 300);
+  const description = line(raw.description, 1000);
+  const image = typeof raw.image === 'string' ? raw.image.trim().slice(0, 2000) : '';
+  if (title) out.title = title;
+  if (description) out.description = description;
+  if (/^https?:\/\//i.test(image) || (image.startsWith('/') && !image.startsWith('//'))) out.image = image;
+  const updated = raw.updatedAt instanceof Date || typeof raw.updatedAt === 'string' ? new Date(raw.updatedAt) : null;
+  if (updated && !Number.isNaN(updated.getTime())) out.updatedAt = updated.toISOString();
+  if (isPlainObject(raw.product) && typeof raw.product.price === 'number' && Number.isFinite(raw.product.price) && raw.product.price >= 0) {
+    const currency = typeof raw.product.currency === 'string' && /^[A-Za-z]{3}$/.test(raw.product.currency) ? raw.product.currency.toUpperCase() : 'PLN';
+    const sku = line(raw.product.sku, 100);
+    const brand = line(raw.product.brand, 100);
+    out.product = { price: Math.round(raw.product.price), currency, available: raw.product.available !== false, ...(sku ? { sku } : {}), ...(brand ? { brand } : {}) };
+  }
+  return out;
 }
 
 const DOC_ID = 'site';
@@ -69,7 +134,47 @@ export class SiteStore {
     private readonly models: () => InternalModels,
     private readonly audit: () => AuditLog,
     private readonly options: SiteOptions = {},
+    private readonly logger: { error: (...args: unknown[]) => void } = console,
   ) {}
+
+  private recordsCache: { at: number; value: Record<string, Record<string, unknown>[]> } | null = null;
+  private recordsLoading: Promise<Record<string, Record<string, unknown>[]>> | null = null;
+
+  /** Adres główny strony z opcji (`origin`) albo pusty. */
+  origin(): string {
+    const raw = typeof this.options.origin === 'function' ? this.options.origin() : this.options.origin;
+    const value = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
+    return /^https?:\/\/[^/\s]+$/i.test(value) ? value : '';
+  }
+
+  /**
+   * Rekordy podstron dla serwera strony (bez logowania): id strony → lista. Lista jest pamiętana przez
+   * `recordsTtlSeconds`. Strona, której funkcja rzuciła błąd, nie ma listy (jej adresy działają dalej).
+   */
+  async publicRecords() {
+    const loaders = this.options.records || {};
+    const ttl = (this.options.recordsTtlSeconds ?? 60) * 1000;
+    if (this.recordsCache && Date.now() - this.recordsCache.at < ttl) return { records: this.recordsCache.value };
+    this.recordsLoading ||= (async () => {
+      const value: Record<string, Record<string, unknown>[]> = {};
+      await Promise.all(
+        Object.entries(loaders).map(async ([page, loader]) => {
+          try {
+            const list = await loader();
+            if (!Array.isArray(list)) throw new Error('funkcja ma zwrócić listę rekordów');
+            value[page] = list.slice(0, MAX_RECORDS).map(cleanSiteRecord).filter((item): item is Record<string, unknown> => item !== null);
+          } catch (error) {
+            this.logger.error(`[smtailor] site.records.${page}:`, error instanceof Error ? error.message : error);
+          }
+        }),
+      );
+      this.recordsCache = { at: Date.now(), value };
+      return value;
+    })().finally(() => {
+      this.recordsLoading = null;
+    });
+    return { records: await this.recordsLoading };
+  }
 
   private async doc(): Promise<any> {
     return this.models().Site.findById(DOC_ID).lean();
@@ -82,11 +187,13 @@ export class SiteStore {
   /** Opublikowana treść dla strony (bez logowania). */
   async publicContent() {
     const doc = await this.doc();
+    const origin = this.origin();
     return {
       contract: SITE_CONTRACT,
       content: doc?.published ?? null,
       version: doc?.version ?? 0,
       publishedAt: doc?.publishedAt ?? null,
+      ...(origin ? { origin } : {}),
     };
   }
 
